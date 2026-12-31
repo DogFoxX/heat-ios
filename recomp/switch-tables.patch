@@ -1,0 +1,300 @@
+diff --git a/pkg/disasm/jumptable.go b/pkg/disasm/jumptable.go
+--- a/pkg/disasm/jumptable.go
++++ b/pkg/disasm/jumptable.go
+@@ -30,6 +30,10 @@ type ResolvedJumpTable struct {
+ 	// stops at the first entry that does not look like a target of the function, but reads
+ 	// no more than Cap entries (see byteIndexCap). 0 = no cap besides maxJumpTableEntries.
+ 	Cap     int
++	// Masked: Count comes from a bit mask of the index (and eax, 7), so it is only an upper bound.
++	// Another check can keep the index lower (`js` past the switch), and the table is then
++	// shorter: the entries after it belong to the next table.
++	Masked  bool
+ 	Targets []uint64
+ }
+ 
+@@ -226,6 +230,7 @@ func matchJumpTable(
+ 		return c
+ 	}
+ 	var none ResolvedJumpTable
++	masked := false
+ 	n := len(window)
+ 	if n < 1 {
+ 		return none, false
+@@ -241,7 +246,7 @@ func matchJumpTable(
+ 		if mem.Scale == 8 && mem.Index != 0 {
+ 			tableAddr, foundTable := resolveMemTableAddr(window[:n-1], mem, jmp.Address+uint64(jmp.Inst.Len), findTableAddr)
+ 			if foundTable {
+-				count, killed, from := switchTableCountKill(window[:n-1], mem.Index)
++				count, killed, from := switchTableCountMask(window[:n-1], mem.Index, &masked)
+ 				if count <= 0 && findCount != nil {
+ 					if c, ok := findCount(predReg(killed, mem.Index, from)); ok {
+ 						count = c
+@@ -252,6 +257,7 @@ func matchJumpTable(
+ 					TableAddr: tableAddr,
+ 					Count:     count,
+ 					Cap:       capOf(window[:n-1], mem.Index),
++					Masked:    masked,
+ 				}, true
+ 			}
+ 		}
+@@ -272,7 +278,7 @@ func matchJumpTable(
+ 				if mem, ok := inst.Args[1].(x86asm.Mem); ok && mem.Scale == 8 && mem.Index != 0 {
+ 					tableAddr, foundTable := resolveMemTableAddr(window[:i], mem, window[i].Address+uint64(inst.Len), findTableAddr)
+ 					if foundTable {
+-						count, killed, from := switchTableCountKill(window[:i], mem.Index)
++						count, killed, from := switchTableCountMask(window[:i], mem.Index, &masked)
+ 						if count <= 0 && findCount != nil {
+ 							if c, ok := findCount(predReg(killed, mem.Index, from)); ok {
+ 								count = c
+@@ -283,6 +289,7 @@ func matchJumpTable(
+ 							TableAddr: tableAddr,
+ 							Count:     count,
+ 							Cap:       capOf(window[:i], mem.Index),
++							Masked:    masked,
+ 						}, true
+ 					}
+ 				}
+@@ -397,7 +404,7 @@ func matchJumpTable(
+ 		return none, false
+ 	}
+ 
+-	count, killed, from := switchTableCountKill(window[:loadIdx], idxReg)
++	count, killed, from := switchTableCountMask(window[:loadIdx], idxReg, &masked)
+ 	if count <= 0 && findCount != nil {
+ 		if c, ok := findCount(predReg(killed, idxReg, from)); ok {
+ 			count = c
+@@ -410,6 +417,7 @@ func matchJumpTable(
+ 		BaseAddr:  baseAddr,
+ 		Count:     count,
+ 		Cap:       capOf(window[:loadIdx], idxReg),
++		Masked:    masked,
+ 	}, true
+ }
+ 
+@@ -555,6 +563,13 @@ func copyInto(inst x86asm.Inst, reg x86asm.Reg) (writes bool, src x86asm.Reg) {
+ // such write, it also returns the register the index came from at window[0] (after
+ // register copies), which is the one to look for in the predecessor blocks.
+ func switchTableCountKill(window []Instruction, idxReg x86asm.Reg) (int, bool, x86asm.Reg) {
++	var masked bool
++	return switchTableCountMask(window, idxReg, &masked)
++}
++
++// switchTableCountMask is switchTableCountKill that also sets *masked when the count comes from
++// a bit mask or bit-field extraction of the index: an upper bound, not the table's length.
++func switchTableCountMask(window []Instruction, idxReg x86asm.Reg, masked *bool) (int, bool, x86asm.Reg) {
+ 	i := len(window) - 1
+ 	for ; i >= 0; i-- {
+ 		inst := window[i].Inst
+@@ -571,6 +586,7 @@ func switchTableCountKill(window []Instruction, idxReg x86asm.Reg) (int, bool, x
+ 								if imm, ok := instImm(prev.Args[1]); ok {
+ 									length := (uint64(imm) >> 8) & 0xff
+ 									if length > 0 && length <= 12 {
++										*masked = true
+ 										return 1 << length, false, idxReg
+ 									}
+ 								}
+@@ -593,6 +609,7 @@ func switchTableCountKill(window []Instruction, idxReg x86asm.Reg) (int, bool, x
+ 						if prev.Op == x86asm.MOV {
+ 							if pDst, ok := prev.Args[0].(x86asm.Reg); ok && sameGPR(pDst, idxR) {
+ 								if imm, ok := instImm(prev.Args[1]); ok && imm > 0 && imm <= 12 {
++									*masked = true
+ 									return 1 << imm, false, idxReg
+ 								}
+ 								break
+@@ -609,6 +626,7 @@ func switchTableCountKill(window []Instruction, idxReg x86asm.Reg) (int, bool, x
+ 			if dst, ok := inst.Args[0].(x86asm.Reg); ok && sameGPR(dst, idxReg) {
+ 				if imm, ok := instImm(inst.Args[1]); ok && imm > 0 && imm < maxJumpTableEntries {
+ 					if (imm & (imm + 1)) == 0 {
++						*masked = true
+ 						return int(imm + 1), false, idxReg
+ 					}
+ 				}
+diff --git a/pkg/disasm/blockgraph.go b/pkg/disasm/blockgraph.go
+--- a/pkg/disasm/blockgraph.go
++++ b/pkg/disasm/blockgraph.go
+@@ -8,6 +8,8 @@ import "golang.org/x/arch/x86/x86asm"
+ type blockGraph struct {
+ 	preds map[uint64][]uint64
+ 	insts map[uint64][]Instruction
++	// masked: a length that count found came from a bit mask of the index (ResolvedJumpTable.Masked)
++	masked bool
+ }
+ 
+ // tableAddr looks for the RIP-relative LEA that produced reg in the predecessor blocks,
+@@ -104,7 +106,7 @@ func (g *blockGraph) count(start uint64, idxReg x86asm.Reg) (int, bool) {
+ 			if n := len(insts); n > 0 && !boundHoldsOnEdge(insts[n-1], e.child) {
+ 				insts = insts[:n-1]
+ 			}
+-			c, killed, from := switchTableCountKill(insts, e.reg)
++			c, killed, from := switchTableCountMask(insts, e.reg, &g.masked)
+ 			if c > 0 {
+ 				found = max(found, c)
+ 				continue
+diff --git a/pkg/disasm/cfg.go b/pkg/disasm/cfg.go
+--- a/pkg/disasm/cfg.go
++++ b/pkg/disasm/cfg.go
+@@ -995,6 +995,27 @@ func (d *Disassembler) disasmBranchFollowing(entryAddr uint64) (*Function, []uin
+ 		targets  []uint64
+ 	}
+ 	var weak []weakSwitch
++	// Switches whose length is only bounded by a bit mask of the index (ResolvedJumpTable.Masked).
++	// Their entries are followed after all code found without them, one entry at a time and the
++	// lowest index first, up to the start of another table (an address the function loads with
++	// LEA). Need for Speed Heat's fn 0x1119db0 has `and edx, 7; js` before a table of 4 entries;
++	// the 4 read past its end led into the middle of instructions, and the stream decoded there
++	// replaced the table of the switch it ran into.
++	type maskedSwitch struct {
++		pc, from uint64
++		sw       ResolvedJumpTable
++		next     int
++	}
++	var masked []maskedSwitch
++	leaTargets := make(map[uint64]bool)
++	// More than one decoded path can end at the same jmp: it keeps the targets of all of them.
++	addTargets := func(pc uint64, targets []uint64) {
++		for _, t := range targets {
++			if !slices.Contains(fn.JumpTables[pc], t) {
++				fn.JumpTables[pc] = append(fn.JumpTables[pc], t)
++			}
++		}
++	}
+ 	insideDecoded := func(target uint64) bool {
+ 		for back := uint64(1); back < 16 && back <= target; back++ {
+ 			if in, ok := instAtAddr[target-back]; ok && uint64(in.Inst.Len) > back {
+@@ -1063,8 +1084,10 @@ func (d *Disassembler) disasmBranchFollowing(entryAddr uint64) (*Function, []uin
+ 						// the backward searches cover all of it.
+ 						if sw, ok := d.resolveJumpTableCapped(curBlock, findTableAddr, findCount, findCap, 0, entryAddr, fnEnd); ok && len(sw.Targets) > 0 && sw.Count <= 0 {
+ 							weak = append(weak, weakSwitch{pc: pc, from: blockStart, targets: sw.Targets})
++						} else if ok && len(sw.Targets) > 0 && (sw.Masked || g.masked) {
++							masked = append(masked, maskedSwitch{pc: pc, from: blockStart, sw: sw})
+ 						} else if ok && len(sw.Targets) > 0 {
+-							fn.JumpTables[pc] = sw.Targets
++							addTargets(pc, sw.Targets)
+ 							for _, target := range sw.Targets {
+ 								edge(target)
+ 							}
+@@ -1097,6 +1120,7 @@ func (d *Disassembler) disasmBranchFollowing(entryAddr uint64) (*Function, []uin
+ 					if mem, ok := inst.Args[1].(x86asm.Mem); ok && mem.Base == x86asm.RIP {
+ 						disp := int64(int32(mem.Disp))
+ 						target := uint64(int64(nextPC) + disp)
++						leaTargets[target] = true
+ 						if d.seedableFunc(target) {
+ 							discoveredCalls = append(discoveredCalls, target)
+ 						}
+@@ -1135,6 +1159,41 @@ func (d *Disassembler) disasmBranchFollowing(entryAddr uint64) (*Function, []uin
+ 			}
+ 			blockInsts[blockStart] = curBlock
+ 		}
++		if !capped && len(masked) > 0 {
++			at := 0
++			for i := range masked {
++				if masked[i].next < masked[at].next {
++					at = i
++				}
++			}
++			m := &masked[at]
++			entrySize := uint64(4)
++			switch m.sw.Format {
++			case TableFormatAbs64:
++				entrySize = 8
++			case TableFormatRel8:
++				entrySize = 1
++			case TableFormatRel16:
++				entrySize = 2
++			}
++			entry := m.sw
++			entry.TableAddr += uint64(m.next) * entrySize
++			if m.next >= m.sw.Count || (m.next > 0 && leaTargets[entry.TableAddr]) {
++				masked = slices.Delete(masked, at, at+1)
++				continue
++			}
++			m.next++
++			entry.Count = 1
++			for _, t := range d.readResolvedTargets(entry, entryAddr, fnEnd) {
++				if _, ok := instAtAddr[t]; !ok && insideDecoded(t) {
++					continue
++				}
++				addTargets(m.pc, []uint64{t})
++				blockStart = m.from
++				edge(t)
++			}
++			continue
++		}
+ 		if capped || len(weak) == 0 {
+ 			break
+ 		}
+@@ -1151,7 +1210,7 @@ func (d *Disassembler) disasmBranchFollowing(entryAddr uint64) (*Function, []uin
+ 			if len(accepted) == 0 {
+ 				continue
+ 			}
+-			fn.JumpTables[w.pc] = accepted
++			addTargets(w.pc, accepted)
+ 			blockStart = w.from
+ 			for _, t := range accepted {
+ 				edge(t)
+diff --git a/pkg/disasm/masktable_test.go b/pkg/disasm/masktable_test.go
+new file mode 100644
+--- /dev/null
++++ b/pkg/disasm/masktable_test.go
+@@ -0,0 +1,61 @@
++package disasm
++
++import (
++	"encoding/binary"
++	"slices"
++	"testing"
++)
++
++// Two switches whose tables follow each other, as in Need for Speed Heat's fn 0x1119db0. The
++// first masks its index to 0..7 and leaves negative 3-bit values with js, so its table has only
++// 4 entries; entry 4 on are the second table's, which read relative to the first one's base
++// lead into the middle of instructions.
++func TestMaskedIndexStopsAtNextTable(t *testing.T) {
++	const tableA, tableB = 0x200, 0x210
++	img := make([]byte, 0x300)
++	put := func(at int, b ...byte) { copy(img[at:], b) }
++	lea := func(at, table int) { // lea rcx, [rip+table]
++		put(at, 0x48, 0x8d, 0x0d)
++		binary.LittleEndian.PutUint32(img[at+3:], uint32(table-(at+7)))
++	}
++	put(0x40, 0x89, 0xf8, 0x83, 0xe0, 0x07) // mov eax, edi; and eax, 7
++	put(0x45, 0x40, 0x84, 0xf6)             // test sil, sil
++	put(0x48, 0x78, 0x5e)                   // js 0xa8
++	lea(0x4a, tableA)
++	put(0x51, 0x48, 0x63, 0x04, 0x81) // movsxd rax, [rcx+4*rax]
++	put(0x55, 0x48, 0x01, 0xc8)       // add rax, rcx
++	put(0x58, 0xff, 0xe0)             // jmp rax
++	for i := 0; i < 3; i++ {
++		put(0x60+8*i, 0xc3) // cases 0..2: ret
++	}
++	put(0x78, 0x83, 0xfa, 0x03) // case 3: cmp edx, 3
++	put(0x7b, 0x77, 0x2b)       // ja 0xa8
++	put(0x7d, 0x89, 0xd0)       // mov eax, edx
++	lea(0x7f, tableB)
++	put(0x86, 0x48, 0x63, 0x04, 0x81)
++	put(0x8a, 0x48, 0x01, 0xc8)
++	put(0x8d, 0xff, 0xe0) // jmp rax
++	want := []uint64{0x90, 0x96, 0x9c, 0xa2}
++	for _, a := range want {
++		put(int(a), 0xb8, 1, 0, 0, 0, 0xc3) // mov eax, 1; ret
++	}
++	put(0xa8, 0xc3)
++	for i := 0; i < 4; i++ {
++		binary.LittleEndian.PutUint32(img[tableA+4*i:], uint32(0x60+8*i-tableA))
++		binary.LittleEndian.PutUint32(img[tableB+4*i:], uint32(int(want[i])-tableB))
++	}
++	d, err := NewDisassembler(imageELF(img, nil))
++	if err != nil {
++		t.Fatal(err)
++	}
++	fn, _, err := d.DisasmFunction(0x40)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := fn.JumpTables[0x58]; !slices.Equal(got, []uint64{0x60, 0x68, 0x70, 0x78}) {
++		t.Errorf("masked switch: targets %x", got)
++	}
++	if got := fn.JumpTables[0x8d]; !slices.Equal(got, want) {
++		t.Errorf("second switch: targets %x, want %x", got, want)
++	}
++}

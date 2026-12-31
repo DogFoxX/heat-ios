@@ -1,0 +1,58 @@
+diff --git a/pkg/emitter/asm_trampoline.go b/pkg/emitter/asm_trampoline.go
+--- a/pkg/emitter/asm_trampoline.go
++++ b/pkg/emitter/asm_trampoline.go
+@@ -596,7 +596,8 @@ _recomp_guest_do_longjmp:
+ // _recomp_ret_mismatch: a RET found the guest RSP (x26) different from the RSP its function
+ // was entered with (the second word of its host frame). Entry: the RET has popped its host
+ // frame (sp is past it, x30 holds its host return address), x26 points at the guest return
+-// address, x16 = the bytes RET imm16 releases past it; the guest registers are live.
++// address, x1 = the bytes RET imm16 releases past it (not x16 or x17: the linker's long branches
++// overwrite those); the guest registers are live.
+ //
+ // When the host frame now at sp belongs to an activation whose entry RSP is at or above the
+ // RSP after the RET, no guest frame is left behind: this is an ordinary return through x30
+@@ -613,7 +614,7 @@ GUEST_SECTION
+ _recomp_ret_mismatch:
+     ldr  x0, [x28, x26]          // the guest return address
+     add  x26, x26, #8
+-    add  x26, x26, x16           // RSP after the RET
++    add  x26, x26, x1            // RSP after the RET
+     mov  x16, sp
+     sub  x17, x29, x16
+     cbz  x17, 1f
+diff --git a/pkg/lifter/arm64_lifter.go b/pkg/lifter/arm64_lifter.go
+--- a/pkg/lifter/arm64_lifter.go
++++ b/pkg/lifter/arm64_lifter.go
+@@ -315,11 +315,11 @@ func (l *Arm64Lifter) liftRet(inst disasm.Instruction, fn *disasm.Function, line
+ 		lines = append(lines, loadImm64("x16", pop)...)
+ 		lines = append(lines, "    add x26, x26, x16")
+ 	}
+-	// _recomp_ret_mismatch takes the bytes RET imm16 releases past the return address in x16.
++	// _recomp_ret_mismatch takes the bytes RET imm16 releases past the return address in x1.
+ 	return append(lines,
+ 		"    ret",
+ 		mismatch+":",
+-		"    movz x16, #0x"+hexStr(imm16),
++		"    movz x1, #0x"+hexStr(imm16),
+ 		"    b _recomp_ret_mismatch")
+ }
+ 
+diff --git a/pkg/lifter/arm64_lifter_test.go b/pkg/lifter/arm64_lifter_test.go
+--- a/pkg/lifter/arm64_lifter_test.go
++++ b/pkg/lifter/arm64_lifter_test.go
+@@ -126,13 +126,13 @@ func TestArm64LifterBasic(t *testing.T) {
+ 			bytes: []byte{0xc3}, // ret
+ 			pc:    0x1000,
+ 			expected: []string{"ldp x30, x17, [sp], #16", "sub x17, x17, x26", "add x26, x26, #8", "ret",
+-				"movz x16, #0x0", "b _recomp_ret_mismatch"},
++				"movz x1, #0x0", "b _recomp_ret_mismatch"},
+ 		},
+ 		{
+ 			name:     "ret imm16",
+ 			bytes:    []byte{0xc2, 0x10, 0x00}, // ret 0x10
+ 			pc:       0x1000,
+-			expected: []string{"cbnz x17, L_fn_0x0_ret_mismatch_0x1000", "add x26, x26, #24", "movz x16, #0x10"},
++			expected: []string{"cbnz x17, L_fn_0x0_ret_mismatch_0x1000", "add x26, x26, #24", "movz x1, #0x10"},
+ 		},
+ 		{
+ 			name:     "sbb eax, eax",

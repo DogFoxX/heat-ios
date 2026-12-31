@@ -1,0 +1,52 @@
+# Build output and the IPAs
+/out/
+/builds/
+__pycache__/
+
+# Your machine's files: the toolchains, and where they and the game are
+/toolchain/
+/toolchain.yml
+/vendor/
+/external/
+
+# The game, and what is made of it
+*.pkg
+*.ipa
+*.prx
+*.elf
+eboot.bin
+*.dds
+*.metal
+
+# From the app on a phone: logs, recordings, and the game's shaders (tools/pipeline_list.py)
+log*.txt
+heat-*.txt
+heat-*.bin
+heat-recording.bin
+memory-test.txt
+pipelines*.bin
+/Screenshot*.png
+
+# Notes kept for development, not part of the public repo
+/.claude/
+CLAUDE.md
+/docs/*
+!/docs/BUILD.md
+!/docs/HOW_IT_WORKS.md
+
+# Development tools not needed to build the IPA (the game and its renderer on the PC, tests, recordings)
+/src/pc/
+/src/runtime/tests/
+/tools/check_shaders.py
+/tools/inspect_recording.py
+/tools/pc_tables.py
+/tools/play_recording.py
+/tools/profile_names.py
+/tools/replay_recording.py
+/tools/run_pc.py
+/tools/test_runtime.py
+
+# Icons for controls that the app does not have yet
+/assets/icons/handbrake.svg
+/assets/icons/nitrous.svg
+/assets/icons/rear-view.svg

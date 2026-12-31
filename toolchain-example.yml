@@ -1,0 +1,14 @@
+# Copy this to toolchain.yml and set where things are on your machine (docs/BUILD.md).
+# Relative paths are relative to this file. toolchain.yml is ignored by git.
+
+game:
+  # Need for Speed Heat for the USA, CUSA15081, and its update 1.07
+  pkg: D:/Games/Heat/base.pkg
+  update: D:/Games/Heat/update-1.07.pkg
+  # Optional: a pipelines.bin that the app made, or a folder with some, to prebuild its shaders
+  # pipelines: D:/Games/Heat/pipelines.bin
+
+toolchains:
+  ios_sdk: toolchain/sdk/iPhoneOS27.2.sdk
+  llvm: C:/Program Files/LLVM/bin
+  go: toolchain/go/bin

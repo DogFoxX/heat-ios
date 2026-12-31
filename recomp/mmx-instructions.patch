@@ -1,0 +1,61 @@
+diff --git a/pkg/lifter/arm64_lifter_mmx.go b/pkg/lifter/arm64_lifter_mmx.go
+--- a/pkg/lifter/arm64_lifter_mmx.go
++++ b/pkg/lifter/arm64_lifter_mmx.go
+@@ -238,7 +238,7 @@ func (l *Arm64Lifter) liftMmxBinary(inst disasm.Instruction, nextPC uint64, line
+ 	case x86asm.PMULHW:
+ 		lines = append(lines,
+ 			"    smull v18.4s, v16.4h, v17.4h",
+-			"    uzp2 v16.4h, v18.4h, v18.4h",
++			"    shrn v16.4h, v18.4s, #16", // the high half of all four products
+ 		)
+ 	case x86asm.PMADDUBSW:
+ 		lines = append(lines,
+@@ -252,7 +252,7 @@ func (l *Arm64Lifter) liftMmxBinary(inst disasm.Instruction, nextPC uint64, line
+ 	case x86asm.PMULHUW:
+ 		lines = append(lines,
+ 			"    umull v18.4s, v16.4h, v17.4h",
+-			"    uzp2 v16.4h, v18.4h, v18.4h",
++			"    shrn v16.4h, v18.4s, #16",
+ 		)
+ 	case x86asm.PMAXSW:
+ 		lines = append(lines, "    smax v16.4h, v16.4h, v17.4h")
+diff --git a/pkg/lifter/arm64_lifter.go b/pkg/lifter/arm64_lifter.go
+--- a/pkg/lifter/arm64_lifter.go
++++ b/pkg/lifter/arm64_lifter.go
+@@ -1529,7 +1529,7 @@ func (l *Arm64Lifter) liftInstructionInternal(inst disasm.Instruction, nextPC ui
+ 	case x86asm.MOVSD_XMM:
+ 		return l.liftVectorMove64(inst, nextPC, lines)
+ 
+-	case x86asm.MOVD, x86asm.MOVQ, x86asm.VMOVD, x86asm.VMOVQ:
++	case x86asm.MOVD, x86asm.MOVQ, x86asm.VMOVD, x86asm.VMOVQ, x86asm.MOVDQ2Q:
+ 		return l.liftMovdMovq(inst, nextPC, lines)
+ 
+ 	case x86asm.MOVDDUP, x86asm.VMOVDDUP:
+diff --git a/pkg/lifter/arm64_lifter_test.go b/pkg/lifter/arm64_lifter_test.go
+--- a/pkg/lifter/arm64_lifter_test.go
++++ b/pkg/lifter/arm64_lifter_test.go
+@@ -764,6 +764,24 @@ func TestArm64LifterBasic(t *testing.T) {
+ 			pc:       0x1000,
+ 			expected: []string{"smull  v20.4s, v1.4h, v4.4h", "uzp2   v1.8h, v20.8h, v21.8h"},
+ 		},
++		{
++			name:     "pmulhw mm1, mm4",
++			bytes:    []byte{0x0f, 0xe5, 0xcc},
++			pc:       0x1000,
++			expected: []string{"smull v18.4s, v16.4h, v17.4h", "shrn v16.4h, v18.4s, #16", "str d16, [x5, #760]"},
++		},
++		{
++			name:     "pmulhuw mm1, mm4",
++			bytes:    []byte{0x0f, 0xe4, 0xcc},
++			pc:       0x1000,
++			expected: []string{"umull v18.4s, v16.4h, v17.4h", "shrn v16.4h, v18.4s, #16", "str d16, [x5, #760]"},
++		},
++		{
++			name:     "movdq2q mm1, xmm5",
++			bytes:    []byte{0xf2, 0x0f, 0xd6, 0xcd},
++			pc:       0x1000,
++			expected: []string{"fmov x16, d5", "str x16, [x5, #760]"},
++		},
+ 		{
+ 			name:     "pushfq",
+ 			bytes:    []byte{0x9c},
