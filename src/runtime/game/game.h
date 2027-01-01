@@ -47,7 +47,7 @@ void HeatGameSetMotionBlur(int on);
 void HeatGameSetJobWait(double microseconds);
 
 // Percent of the PS4's size for the pool that the game loads textures into. Before the game starts: it makes the
-// pool soon after. With 50 a race runs, with 35 it never starts (docs/RUNTIME.md, "Memory by setting").
+// pool soon after. Where the game needs more than that, the pool grows (texture_room.h).
 void HeatGameSetTexturePool(int percent);
 
 // What does one of the driving actions of controls.h: HeatGameSetControl("engineOff", "l1+square"); "": nothing does.

@@ -11,6 +11,7 @@
 #include "controls.h"
 #include "scenery.h"
 #include "settings.h"
+#include "texture_room.h"
 
 #include <algorithm>
 #include <atomic>
@@ -486,25 +487,76 @@ void ApplyMotionBlur() {
 }
 
 // --- Textures ------------------------------------------------------------------------------------
-// The game loads as much detail as fits into a pool, whose size it asks for when it makes it, after the first frame.
+// The game loads as much detail as fits into a room, whose size it asks for when it makes it, after the first frame.
+// It makes the PS4's (722 MiB), with pages that are taken as they are needed; a smaller one is a lower limit on it,
+// which the game's own update of the textures applies. So it can grow again without moving anything: see texture_room.h
+// for when it has to. Places of 01.07; the manager is there from the first frames on.
+
+constexpr uint64_t kUpdater = 0x5f9a118, kTextures = 0x5f9a120; // point to what loads textures in order, and to what keeps them
+constexpr uint64_t kForcing = 0x17888;                          // of the first: 1 while a load waits for its textures
+constexpr uint64_t kAnswer = 0x98, kRooms = 0x212260;           // of the second: what it told the load; list, begin and end
+constexpr uint32_t kMainRoom = 0x21f47179;
+enum Answer : uint32_t { kNotAsked, kAsked, kNoRoom, kAllThere };
+
+struct Room {
+    uint32_t name, pad;
+    uint64_t pool, size, wanted, spare, more[2];
+    uint32_t missing, rest[3];
+};
+static_assert(offsetof(Room, missing) == 0x38 && sizeof(Room) == 0x48);
 
 std::atomic<int> wanted_pool{100};
+bool known_version = false;
+
+Room *MainRoom(uint64_t textures) {
+    const auto *list = guest::At<const uint64_t>(textures + kRooms);
+    if (!list[0] || list[1] < list[0] || list[1] - list[0] > 16 * sizeof(Room)) return nullptr;
+    for (uint64_t at = list[0]; at < list[1]; at += sizeof(Room))
+        if (auto *room = guest::At<Room>(at); room->name == kMainRoom && room->pool) return room;
+    return nullptr;
+}
 
 void ApplyTexturePool() {
-    static bool done;
-    static const core::Reset reset([] { done = false; });
-    if (done) return;
+    static bool asked, limited;
+    static uint64_t most;
+    static int frames;
+    static TextureRoom growth;
+    static const core::Reset reset([] { asked = limited = false, most = 0, frames = 0, growth = {}; });
+    if (!known_version) return;
     const int percent = wanted_pool;
-    const Settings textures = percent == 100 ? Settings() : Settings::Get("TextureStreamingSettings");
-    if (percent != 100 && !textures) return; // not there yet
-    done = true;
-    if (percent == 100) return;
-    const Setting own = textures.Find("OverridePoolSize"), size = textures.Find("PoolSize"), spare = textures.Find("PoolHeadroomSize");
-    if (own.kind != Setting::kBool || size.kind != Setting::kInt || spare.kind != Setting::kInt)
-        return HeatLog("game", "no size for its textures: that stays as it is");
-    for (const Setting &kib : {size, spare}) *guest::At<int32_t>(kib.address) = int32_t(int64_t(*guest::At<int32_t>(kib.address)) * percent / 100);
-    *guest::At<uint8_t>(own.address) = 1;
-    HeatLog("game", "room for textures: %d MiB, %d %% of the PS4's", *guest::At<int32_t>(size.address) >> 10, percent);
+    if (!asked && percent != 100) { // what it keeps free on top follows the room; the room itself stays the PS4's here
+        const Settings settings = Settings::Get("TextureStreamingSettings");
+        if (!settings) return; // not there yet
+        asked = true;
+        const Setting spare = settings.Find("PoolHeadroomSize");
+        if (spare.kind == Setting::kInt) *guest::At<int32_t>(spare.address) = int32_t(int64_t(*guest::At<int32_t>(spare.address)) * percent / 100);
+    }
+    const uint64_t updater = *guest::At<uint64_t>(Image(kUpdater)), textures = *guest::At<uint64_t>(Image(kTextures));
+    Room *room = updater && textures ? MainRoom(textures) : nullptr;
+    if (!room) return;
+    if (!limited) {
+        limited = true, most = room->size;
+        if (percent == 100) return;
+        room->wanted = most / 100 * uint64_t(percent) & ~0xfffffull;
+        return HeatLog("game", "room for textures: %llu MiB, %d %% of the PS4's", (unsigned long long)room->wanted >> 20, percent);
+    }
+    const bool waits = *guest::At<uint32_t>(updater + kForcing) == 1;
+    auto &answer = *guest::At<std::atomic<uint32_t>>(textures + kAnswer);
+    const TextureRoom::Now now{room->size, room->spare, room->missing, waits && answer == kNoRoom};
+    if (++frames % 900 == 0)
+        HeatLogDebug("game", "room for textures: %llu of %llu MiB; %s, answer %u, %u KiB missing", (unsigned long long)now.size >> 20,
+                     (unsigned long long)most >> 20, waits ? "a load waits" : "no load waits", answer.load(), room->missing >> 10);
+    const TextureRoom::Step step = growth.Frame(now, most);
+    if (step.size) {
+        room->wanted = step.size;
+        HeatLog("game", "a load needs %llu KiB of textures that do not fit: their room grows from %llu to %llu MiB", (unsigned long long)now.missing >> 10,
+                (unsigned long long)now.size >> 20, (unsigned long long)step.size >> 20);
+    }
+    if (step.again) { // as the game does it after it asked for less detail
+        uint32_t no_room = kNoRoom;
+        answer.compare_exchange_strong(no_room, kNotAsked);
+        HeatLogDebug("game", "the load tries again, with %llu MiB of room for textures", (unsigned long long)now.size >> 20);
+    }
 }
 
 // --- Threads that wait for work --------------------------------------------------------------------
@@ -537,6 +589,7 @@ void ApplyJobWait() {
 
 void Install() {
     if (strcmp(kernel::game.title_version, "01.07")) return HeatLog("game", "version %s: nothing of it is changed", kernel::game.title_version);
+    known_version = true;
     InstallClock();
     InstallShadows();
     InstallObjects();
@@ -578,4 +631,4 @@ extern "C" void HeatGameSetDepthOfField(int lowered) { game::wanted_focus = std:
 extern "C" void HeatGameSetMotionBlur(int on) { game::wanted_blur = on != 0; }
 extern "C" void HeatGameSetJobWait(double microseconds) { game::wanted_job_wait = std::clamp(microseconds, 0., 250.); }
 extern "C" void HeatGameSetReflections(int size) { game::wanted_probe = std::clamp(size, 32, 256); }
-extern "C" void HeatGameSetTexturePool(int percent) { game::wanted_pool = std::clamp(percent, 50, 100); }
+extern "C" void HeatGameSetTexturePool(int percent) { game::wanted_pool = std::clamp(percent, 25, 100); }
