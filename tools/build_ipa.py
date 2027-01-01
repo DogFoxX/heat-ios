@@ -88,6 +88,7 @@ with tempfile.TemporaryDirectory(dir=builds) as tmp:
     shutil.copyfile(image, app / image.name)
     shutil.copyfile(root / "assets/hero.png", app / "hero.png")
     shutil.copyfile(root / "assets/icons/controller.svg", app / "controller.svg")
+    shutil.copyfile(root / "assets/icons/xbox-buttons.bin", app / "xbox-buttons.bin")  # tools/button_icons.py
     pipelines = pipeline_list.merge()
     if pipelines:
         shutil.copyfile(pipelines, app / "pipelines.bin")

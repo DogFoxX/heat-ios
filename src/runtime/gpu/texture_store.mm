@@ -128,7 +128,11 @@ void TextureStore::StartLook(Picture &p) {
 // Once for each picture that the game presents.
 void TextureStore::Look(Picture &p) {
     auto &look = p.look;
-    if (look.later && p.read_late <= commands_.done()) StartLook(p);
+    if (look.later && p.read_late <= commands_.done()) {
+        StartLook(p);
+        // The chip copied it there, and could not see that it is one to replace.
+        if (icons_ && look.bytes && LikeIcon(p) && IsIcon(p, *icons_)) return look.bytes = 0, MemoryChanged(p.address, p.layout.bytes, false);
+    }
     const EarlyCopy *early = Early(p);
     if (!look.bytes || (!early && look.present == present_)) return;
     look.present = present_;
@@ -157,6 +161,33 @@ void TextureStore::Look(Picture &p) {
     }
     look.bytes = 0; // until it is read again
     MemoryChanged(p.address, p.layout.bytes, false);
+}
+
+// One level of 64x64 or 128x128, compressed.
+bool TextureStore::LikeIcon(const Picture &p) {
+    return (p.surface.width == 64 || p.surface.width == 128) && p.surface.height == p.surface.width && p.surface.levels == 1 && p.surface.layers == 1 &&
+           (p.format == MTLPixelFormatBC3_RGBA_sRGB || p.format == MTLPixelFormatBC3_RGBA) && !p.volume();
+}
+
+bool TextureStore::IsIcon(const Picture &p, const ButtonIcons &icons) {
+    const uint64_t readable = memory_.Readable(p.address, p.layout.bytes);
+    const SurfaceLevel &l = p.layout.level[0];
+    const size_t row = size_t(l.width) * p.surface.element_bytes, bytes = row * l.height;
+    rows_.resize(bytes);
+    return readable && ReadLevel(p.surface, p.layout, 0, 0, memory_.base + p.address, readable, rows_.data(), row) && icons.Find(rows_.data(), bytes);
+}
+
+// Another controller is used: its icons are filled anew.
+void TextureStore::ChangeIcons() {
+    const ButtonIcons *now = wanted_icons.load();
+    if (now == icons_) return;
+    const ButtonIcons &known = now ? *now : *icons_;
+    icons_ = now;
+    std::vector<std::pair<uint64_t, uint64_t>> found;
+    for (const auto &[address, picture] : pictures_)
+        if (!picture->drawn && LikeIcon(*picture) && IsIcon(*picture, known)) found.emplace_back(address, picture->layout.bytes);
+    for (const auto &[address, bytes] : found) MemoryChanged(address, bytes, false);
+    HeatLog("render", "buttons: %s, %zu pictures changed", now ? "Xbox's" : "the game's", found.size());
 }
 
 void TextureStore::Happened(uint64_t address, uint64_t end) {
@@ -546,6 +577,8 @@ void TextureStore::Upload(Picture &p, uint32_t level, uint32_t layer) {
             if (++unreadable_ <= 20)
                 HeatLog("render", "picture 0x%llx (tile mode %u) can't be read from memory", p.address, p.surface.tile_mode);
         }
+    if (icons_ && LikeIcon(p))
+        if (const uint8_t *ours = icons_->Find(out, image)) memcpy(out, ours, image);
     if (p.shared) {
         [p.texture replaceRegion:MTLRegionMake3D(0, 0, 0, size.width, size.height, size.depth)
                      mipmapLevel:level
@@ -1274,6 +1307,7 @@ void TextureStore::Forget(Picture *picture) {
 void TextureStore::Presented() {
     present_++;
     NoteDone();
+    ChangeIcons();
     // iOS closes the app at its limit, whatever we planned with.
     uint64_t budget = kBudget;
     const uint64_t left = os_proc_available_memory();

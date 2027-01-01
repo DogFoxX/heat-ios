@@ -9,6 +9,10 @@ extern "C" {
 // says, which is 2 for some and 4 for others.
 void HeatGraphicsSetAnisotropy(int most);
 
+// Pictures of buttons to draw instead of the game's own, which are PlayStation's: what assets/icons/xbox-buttons.bin
+// holds. It must stay in memory, always the same. NULL: the game's.
+void HeatGraphicsSetButtonIcons(const void *file, unsigned long bytes);
+
 #ifdef __cplusplus
 } // extern "C"
 

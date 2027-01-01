@@ -4,6 +4,7 @@
 #pragma once
 #import <Metal/Metal.h>
 
+#include "button_icons.h"
 #include "commands.h"
 #include "draw_state.h"
 #include "early_copies.h"
@@ -189,6 +190,10 @@ class TextureStore {
     const EarlyCopy *Early(const Picture &picture) const;
     void StartLook(Picture &picture);
     void Look(Picture &picture);
+    // The game's pictures of buttons, some of which are replaced (button_icons.h).
+    static bool LikeIcon(const Picture &picture);
+    bool IsIcon(const Picture &picture, const ButtonIcons &icons); // by what memory holds now
+    void ChangeIcons();
     void Fill(Picture &picture);
     void Upload(Picture &picture, uint32_t level, uint32_t layer);
     // The same by the graphics chip, after all it has been given so far. False: that can't be done.
@@ -262,6 +267,7 @@ class TextureStore {
     std::map<uint32_t, id<MTLTexture>> empty_;
     id<MTLTexture> tile_; // for Tile()
     std::vector<uint8_t> rows_;
+    const ButtonIcons *icons_ = nullptr; // those in use
     // Counted for the log.
     double waited_ = 0;
     uint64_t say_at_ = 1024ull << 20, forgotten_ = 0, forgotten_drawn_ = 0;
