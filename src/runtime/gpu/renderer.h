@@ -69,6 +69,7 @@ class Renderer final : public CommandSink {
 
     struct Counts {
         uint32_t draws = 0, dispatches = 0, passes = 0, patches = 0, rectangles = 0, jobs = 0, barriers = 0, copies = 0, moves = 0, waits = 0, unmet = 0;
+        uint32_t splits = 0; // encoders ended for the numbers of an indirect dispatch
         double shader_seconds = 0, texture_seconds = 0;
         // Not done, by reason; see kReasons in renderer.mm.
         std::map<const char *, uint32_t> left_out;

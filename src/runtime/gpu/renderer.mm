@@ -1322,12 +1322,14 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
     if (commands_.timed()) commands_.End();
     WorldScaling scaling;
     id<MTLTexture> large = EnlargeWorld(stage, call, &scaling);
+    // Between two encoders Metal itself sees to it that the chip has the new numbers, see JobOrder::Wrote().
+    if (call.indirect && commands_.computes() && order_.Wrote(commands_.encoder(), call.indirect & ~3ull, 12)) commands_.End(), counts_.splits++;
     const uint64_t before = commands_.encoder();
     id<MTLComputeCommandEncoder> compute = commands_.Compute();
     if (commands_.diagnoses() && commands_.encoder() != before)
         commands_.Name([NSString stringWithFormat:@"programs from 0x%llx on", stage.program->address]);
     if (commands_.timed()) commands_.Name([NSString stringWithFormat:@"program 0x%llx", stage.program->address]);
-    commands_.Dispatches(stage.program->address);
+    if (!call.indirect) commands_.Dispatches(stage.program->address);
     Select(compute, commands_.encoder(), kDispatches);
     if (bound_->pipeline != pipeline) [compute setComputePipelineState:pipeline];
     bound_->pipeline = pipeline;
@@ -1357,6 +1359,7 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
         if (!place.buffer) return void(LeaveOut("indirect dispatch"));
         order_.Memory(call.indirect & ~3ull, 12, false);
         KeepApart(compute);
+        if (commands_.diagnoses()) commands_.Dispatches(stage.program->address, static_cast<const uint8_t *>(place.buffer.contents) + place.offset);
         [compute dispatchThreadgroupsWithIndirectBuffer:place.buffer indirectBufferOffset:place.offset threadsPerThreadgroup:each];
     } else {
         if (tile_.to) order_.Unknown(); // its small texture is no picture of the game

@@ -20,7 +20,11 @@ class ChipTrace {
         uint64_t pair = 0;
         bool before = false; // in the first command buffer of its pair
         std::string name;
-        std::vector<uint64_t> programs; // that it dispatches, in order, each once in a row
+        struct Program {
+            uint64_t address;
+            const void *groups; // of an indirect dispatch: the three numbers that the chip reads
+        };
+        std::vector<Program> programs; // that it dispatches, in order, each once in a row
         id<MTLCounterSampleBuffer> samples;
         uint64_t born = 0; // of `samples`, in the chip's time: older ones are not ours
         uint32_t first = 0, count = 0;
@@ -59,10 +63,12 @@ class ChipTrace {
         const std::lock_guard guard(lock_);
         part->name = name.UTF8String ?: "";
     }
-    void Program(Part *part, uint64_t address) {
+    void Program(Part *part, uint64_t address, const void *groups) {
         const std::lock_guard guard(lock_);
-        if (part->programs.size() < 32 && (part->programs.empty() || part->programs.back() != address)) part->programs.push_back(address);
+        if (part->programs.size() < 48 && (groups || part->programs.empty() || part->programs.back().address != address))
+            part->programs.push_back({address, groups});
     }
+    void set_look(bool (*look)(const void *from, void *to, size_t bytes)) { look_ = look; }
 
     // Writes to the log what is under way, on any thread. Not more often than every few seconds.
     void Report(const char *why) {
@@ -111,12 +117,21 @@ class ChipTrace {
         for (uint32_t i = 0; i < p.count; i++) reached.push_back(times[i].timestamp != MTLCounterErrorValue && times[i].timestamp >= p.born && times[i].timestamp);
         return reached;
     }
-    static std::string Text(const Part &p) {
+    // Of indirect dispatches with the groups that are in memory now. Right numbers there, and the chip stuck in that
+    // part: it has read them too early, or the program itself does not end.
+    std::string Text(const Part &p) const {
         char text[96];
         snprintf(text, sizeof text, "%s %llu \"", p.before ? "before" : "main", (unsigned long long)p.pair);
         std::string all = text + p.name + "\"";
         if (!p.programs.empty()) all += ", programs";
-        for (const uint64_t program : p.programs) snprintf(text, sizeof text, " 0x%llx", (unsigned long long)program), all += text;
+        for (const Part::Program &program : p.programs) {
+            snprintf(text, sizeof text, " 0x%llx", (unsigned long long)program.address), all += text;
+            uint32_t groups[3];
+            if (!program.groups || !look_) continue;
+            if (look_(program.groups, groups, sizeof groups)) snprintf(text, sizeof text, " (%u x %u x %u groups)", groups[0], groups[1], groups[2]);
+            else snprintf(text, sizeof text, " (groups not known)");
+            all += text;
+        }
         return all;
     }
 
@@ -125,6 +140,7 @@ class ChipTrace {
     MTLTimestamp born_ = 0;
     uint32_t used_ = 0;
     bool broken_ = false;
+    bool (*look_)(const void *from, void *to, size_t bytes) = nullptr;
     std::mutex lock_; // of what follows
     std::deque<Part> parts_;
     uint32_t reports_ = 0;

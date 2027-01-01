@@ -140,9 +140,12 @@ class Commands {
     void set_diagnose(bool on) { diagnose_ = on; }
     bool diagnoses() const { return diagnose_; }
     // For the log, should the chip hang: a program that the open encoder dispatches.
-    void Dispatches(uint64_t program) {
-        if (traced_) trace_.Program(traced_, program);
+    // `groups`: where the chip reads how many there are, of an indirect one.
+    void Dispatches(uint64_t program, const void *groups = nullptr) {
+        if (traced_) trace_.Program(traced_, program, groups);
     }
+    // Copies memory that may be gone by now, for that log.
+    void set_look(bool (*look)(const void *from, void *to, size_t bytes)) { trace_.set_look(look); }
     // To the log: what the chip is at. On any thread.
     void Trace(const char *why) { trace_.Report(why); }
     bool computes() const { return kind_ == kCompute; } // the open encoder is one for dispatches

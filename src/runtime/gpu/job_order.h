@@ -30,12 +30,24 @@ class JobOrder {
         const bool waits = !first && (now_.unknown || before_.unknown || before_.reads.size() + before_.writes.size() > kMost ||
                                       Meet(before_.writes, now_.reads) || Meet(before_.writes, now_.writes) || Meet(before_.reads, now_.writes));
         if (first || waits) before_.reads.clear(), before_.writes.clear(), before_.unknown = false;
+        if (first) written_.clear(), unknown_ = false;
         encoder_ = encoder;
+        for (const Span &s : now_.writes)
+            if (s.to <= kSharedData && (written_.empty() || written_.back().from > s.from || written_.back().to < s.to)) written_.push_back(s);
+        unknown_ |= now_.unknown;
         Keep(&before_.reads, now_.reads);
         Keep(&before_.writes, now_.writes);
         before_.unknown |= now_.unknown;
         Begin();
         return waits;
+    }
+
+    // Whether a job of this encoder wrote there, or may have, with a barrier after it or not. The part of the chip that
+    // reads how many groups an indirect dispatch has may not wait for a barrier: then it takes what lay there before.
+    bool Wrote(uint64_t encoder, uint64_t address, uint64_t bytes) const {
+        return encoder == encoder_ && (unknown_ || std::any_of(written_.begin(), written_.end(), [&](const Span &s) {
+                                           return s.from < address + bytes && address < s.to;
+                                       }));
     }
 
   private:
@@ -63,6 +75,8 @@ class JobOrder {
     }
 
     Uses now_, before_;
+    std::vector<Span> written_; // of memory, since the encoder began
+    bool unknown_ = false;
     uint64_t encoder_ = 0;
 };
 
