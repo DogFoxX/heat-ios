@@ -193,7 +193,7 @@ class Device : public OpenFile {
         if (kind_ == 'o' && HeatLogIsDebug()) {
             std::string text(static_cast<const char *>(from), std::min<size_t>(bytes, 1000));
             while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-            if (!text.empty()) HeatLogDebug("game", "%s", text.c_str());
+            if (!text.empty() && Room()) HeatLogDebug("game", "%s", text.c_str());
         }
         return int64_t(bytes);
     }
@@ -201,7 +201,23 @@ class Device : public OpenFile {
     FileStatus Status() const override { return {}; }
 
   private:
+    // The game can write a listing of all its graphics commands, millions of lines, when it thinks that the graphics
+    // chip stopped, as after the app was in the background.
+    bool Room() {
+        constexpr uint32_t kMostLines = 500; // each second
+        const std::lock_guard guard(lock_);
+        const time_t now = time(nullptr);
+        if (now != second_) {
+            if (lines_ > kMostLines) HeatLogDebug("game", "%u more lines of the game left out", lines_ - kMostLines);
+            second_ = now, lines_ = 0;
+        }
+        return ++lines_ <= kMostLines;
+    }
+
     const char kind_; // r random, o output, n nothing
+    std::mutex lock_;
+    time_t second_ = 0;
+    uint32_t lines_ = 0;
 };
 
 class OpenFolder : public OpenFile {
