@@ -12,11 +12,22 @@
 
 extern NSString *const HeatLogLevelSetting;       // "normal", "off", "debug"
 extern NSString *const HeatRenderScaleSetting;    // "25" to "200" percent of the game's own size, in steps of 5
+extern NSString *const HeatGraphicsPresetSetting; // "optimized", "balanced", "normal" (as the PS4), "custom": each of the next as chosen
 extern NSString *const HeatTextureQualitySetting; // "normal" (as the PS4), "medium": half the room for them; from the next start
 extern NSString *const HeatAntiAliasingSetting;   // "taa" (as the PS4), "smaa", "fxaa", "off"
 extern NSString *const HeatAnisotropySetting;     // "game" (2 for some textures, 4 for others), "off", "2", "4", "8", "16"
 extern NSString *const HeatGeometrySetting;       // "normal" (as the PS4), "medium", "low": how detailed objects are
+extern NSString *const HeatTerrainSetting;        // "normal" (as the PS4), "medium", "low": how detailed the ground is
+extern NSString *const HeatDrawDistanceSetting;   // "normal" (as the PS4), "medium", "low": how far away scenery is drawn
+extern NSString *const HeatShadowsSetting;        // percent of the size of the PS4's shadow maps: "100", "75", "50", "25"
+extern NSString *const HeatLightingSetting;       // "normal" (as the PS4), "medium": how finely lights are sorted
+extern NSString *const HeatOcclusionSetting;      // "normal" (as the PS4), "medium", "off": soft shadows where things meet
+extern NSString *const HeatEffectsSetting;        // "normal" (as the PS4), "medium", "low": smoke, sparks and lens flares
+extern NSString *const HeatPostProcessSetting;    // "normal" (as the PS4), "medium", "low": what is done to the finished picture
 extern NSString *const HeatReflectionsSetting;    // "normal" (as the PS4), "medium", "low": how sharp they are
+// No preset's:
+extern NSString *const HeatMotionBlurSetting;     // on, off
+extern NSString *const HeatDepthOfFieldSetting;   // "normal" (as the PS4), "medium", "off": blur out of focus
 extern NSString *const HeatUpscalingSetting;      // "off", "on"
 extern NSString *const HeatFrameRateSetting;      // "30": the game's own, the only one so far
 extern NSString *const HeatMatchRefreshSetting;   // "off", "on": the screen refreshes as often as the game draws
@@ -61,21 +72,21 @@ double HeatDrawnScale(void); // percent the game is drawn at: HeatRenderScale(),
 NSString *HeatSizeAtScale(double percent); // "1920×1080 (Game)"
 NSString *HeatRenderScaleHelp(void);
 NSString *HeatUpscalingTargetName(NSString *target);
-NSString *HeatAntiAliasingName(NSString *mode);
-NSString *HeatAnisotropyName(NSString *most);
-NSString *HeatReflectionsName(NSString *quality);
-extern NSString *const HeatReflectionsHelp;
-NSString *HeatGeometryName(NSString *quality);
-extern NSString *const HeatGeometryHelp;
-NSString *HeatTextureQualityName(NSString *quality);
+// The settings that a graphics preset sets, in the order they are shown. What is chosen for Custom stays saved
+// with another preset, as in ProStreet.
+NSArray<NSString *> *HeatPresetSettings(void);
+NSString *HeatGraphics(NSString *setting); // what the preset says; with Custom, and for settings of no preset, what was chosen
+NSString *HeatPresetName(NSString *preset);
+// For those and the depth of field:
+NSString *HeatGraphicsTitle(NSString *setting);
+NSString *HeatGraphicsHelp(NSString *setting); // nil: none
+NSString *HeatGraphicsName(NSString *setting, NSString *value);
 NSString *HeatDeadzoneName(NSString *zone);
 NSString *HeatRumbleStrengthText(int halves); // 3: "1.5"
-NSString *HeatTextureQualityHelp(void);
 // Tells the game and the renderer.
-void HeatApplyAntiAliasing(void);
-void HeatApplyAnisotropy(void);
-void HeatApplyReflections(void);
-void HeatApplyGeometry(void);
+void HeatApplyGraphics(NSString *setting); // one of a preset's, or the depth of field
+void HeatApplyPreset(void);               // all of a preset's. The textures are for the next start
+void HeatApplyMotionBlur(void);
 void HeatApplyPacing(void);
 void HeatApplyRumble(void);
 void HeatApplyDeadzones(void);

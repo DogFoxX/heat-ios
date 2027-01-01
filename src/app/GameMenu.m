@@ -271,7 +271,8 @@ static NSUInteger OverlayNow(void) {
     if ([_page isEqualToString:@"overlay"]) [self buildOverlay];
     else if ([_page isEqualToString:@"upscaling"]) [self buildUpscaling];
     else if ([_page isEqualToString:@"graphics"]) [self buildGraphics];
-    else if ([_page isEqualToString:@"textures"]) [self buildTextures];
+    else if ([_page isEqualToString:HeatGraphicsPresetSetting]) [self buildPreset];
+    else if ([_page isEqualToString:HeatTextureQualitySetting]) [self buildTextures];
     else if ([_page isEqualToString:@"frames"]) [self buildFrameRate];
     else if ([_page isEqualToString:@"buffer"]) [self buildFrameBuffer];
     else if ([_page isEqualToString:@"controls"]) {
@@ -281,10 +282,7 @@ static NSUInteger OverlayNow(void) {
     else if ([_page isEqualToString:@"controller"]) [self buildController];
     else if ([_page isEqualToString:@"leftZone"]) [self buildDeadzone:@"Left stick deadzone" of:HeatLeftDeadzoneSetting];
     else if ([_page isEqualToString:@"rightZone"]) [self buildDeadzone:@"Right stick deadzone" of:HeatRightDeadzoneSetting];
-    else if ([_page isEqualToString:@"aa"]) [self buildChoice:@"Anti-Aliasing" of:HeatAntiAliasingSetting names:HeatAntiAliasingName];
-    else if ([_page isEqualToString:@"aniso"]) [self buildChoice:@"Anisotropic Filtering" of:HeatAnisotropySetting names:HeatAnisotropyName];
-    else if ([_page isEqualToString:@"geometry"]) [self buildChoice:@"Geometry Detail" of:HeatGeometrySetting names:HeatGeometryName];
-    else if ([_page isEqualToString:@"reflections"]) [self buildChoice:@"Reflection Quality" of:HeatReflectionsSetting names:HeatReflectionsName];
+    else if ([HeatPresetSettings() containsObject:_page] || [_page isEqualToString:HeatDepthOfFieldSetting]) [self buildChoice:_page];
     else {
         [self add:@"Graphics" detail:nil mark:kOpens enabled:YES action:^{ [me go:@"graphics"]; }];
         [self divider];
@@ -354,37 +352,46 @@ static NSUInteger OverlayNow(void) {
     [self back:@"Graphics"];
     __weak HeatGameMenu *me = self;
     [self add:@"Frame Rate" detail:HeatSetting(HeatFrameRateSetting) mark:kOpens enabled:YES action:^{ [me go:@"frames"]; }];
-    [self add:@"Texture Quality" detail:HeatTextureQualityName(HeatTextureQuality()) mark:kOpens enabled:YES
-       action:^{ [me go:@"textures"]; }];
-    [self add:@"Anti-Aliasing" detail:HeatAntiAliasingName(HeatSetting(HeatAntiAliasingSetting)) mark:kOpens enabled:YES
-       action:^{ [me go:@"aa"]; }];
-    [self add:@"Anisotropic Filtering" detail:HeatAnisotropyName(HeatSetting(HeatAnisotropySetting)) mark:kOpens enabled:YES
-       action:^{ [me go:@"aniso"]; }];
-    [self add:@"Reflection Quality" detail:HeatReflectionsName(HeatSetting(HeatReflectionsSetting)) mark:kOpens enabled:YES
-       action:^{ [me go:@"reflections"]; }];
-    [self add:@"Geometry Detail" detail:HeatGeometryName(HeatSetting(HeatGeometrySetting)) mark:kOpens enabled:YES
-       action:^{ [me go:@"geometry"]; }];
+    void (^opens)(NSString *) = ^(NSString *setting) {
+        NSString *now = [setting isEqualToString:HeatTextureQualitySetting] ? HeatTextureQuality() : HeatSetting(setting);
+        [me add:HeatGraphicsTitle(setting) detail:HeatGraphicsName(setting, now) mark:kOpens enabled:YES action:^{ [me go:setting]; }];
+    };
+    NSString *preset = HeatSetting(HeatGraphicsPresetSetting);
+    [self add:@"Graphics Preset" detail:HeatPresetName(preset) mark:kOpens enabled:YES action:^{ [me go:HeatGraphicsPresetSetting]; }];
+    if ([preset isEqualToString:@"custom"])
+        for (NSString *setting in HeatPresetSettings()) opens(setting);
+    [self add:@"Motion Blur" toggles:HeatMotionBlurSetting enabled:YES apply:HeatMotionBlurSetting];
+    opens(HeatDepthOfFieldSetting);
 }
 
-// The game makes room for them at its start.
+- (void)buildPreset {
+    [self back:@"Graphics Preset" to:@"graphics"];
+    __weak HeatGameMenu *me = self;
+    for (NSString *value in HeatSettingValues(HeatGraphicsPresetSetting))
+        [self add:HeatPresetName(value) detail:nil mark:[value isEqualToString:HeatSetting(HeatGraphicsPresetSetting)] ? kTicked : kNoMark enabled:YES
+           action:^{ [me set:HeatGraphicsPresetSetting to:value apply:HeatGraphicsPresetSetting]; }];
+}
+
+// The game makes room for them at its start. Only such a setting has a help text in this menu.
 - (void)buildTextures {
     [self back:@"Texture Quality" to:@"graphics"];
     __weak HeatGameMenu *me = self;
-    for (NSString *value in HeatSettingValues(HeatTextureQualitySetting))
-        [self add:HeatTextureQualityName(value) detail:nil mark:[value isEqualToString:HeatTextureQuality()] ? kTicked : kNoMark
-          enabled:HeatChoiceFits(HeatTextureQualitySetting, value) action:^{
+    for (NSString *value in HeatSettingValues(HeatTextureQualitySetting)) {
+        const BOOL fits = HeatChoiceFits(HeatTextureQualitySetting, value);
+        [self add:HeatGraphicsName(HeatTextureQualitySetting, value) detail:fits ? nil : @"Needs more memory"
+             mark:[value isEqualToString:HeatTextureQuality()] ? kTicked : kNoMark enabled:fits action:^{
             [me set:HeatTextureQualitySetting to:value apply:HeatTextureQualitySetting];
         }];
-    [self addInset:HeatHelp(HeatChoiceFits(HeatTextureQualitySetting, @"normal") ? @"Applies when the game starts again"
-                                                                                 : @"Normal needs more memory. Applies when the game starts again")];
+    }
+    [self addInset:HeatHelp(@"Requires a game restart")];
 }
 
 // A page of Graphics with one setting's values.
-- (void)buildChoice:(NSString *)title of:(NSString *)setting names:(NSString *(*)(NSString *))name {
-    [self back:title to:@"graphics"];
+- (void)buildChoice:(NSString *)setting {
+    [self back:HeatGraphicsTitle(setting) to:@"graphics"];
     __weak HeatGameMenu *me = self;
     for (NSString *value in HeatSettingValues(setting))
-        [self add:name(value) detail:nil mark:[value isEqualToString:HeatSetting(setting)] ? kTicked : kNoMark enabled:YES action:^{
+        [self add:HeatGraphicsName(setting, value) detail:nil mark:[value isEqualToString:HeatSetting(setting)] ? kTicked : kNoMark enabled:YES action:^{
             [me set:setting to:value apply:setting];
         }];
 }

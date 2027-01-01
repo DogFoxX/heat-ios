@@ -17,6 +17,31 @@ void HeatGameSetAntiAliasing(const char *mode);
 void HeatGameSetReflections(int size);
 // How detailed objects are for their size on the screen. 1: as on the PS4. Any thread, any time.
 void HeatGameSetGeometry(double detail);
+// The ground: how many triangles a piece of it has along a side before the graphics chip divides them, and how far away
+// the finer pieces begin. 6 and 1: as on the PS4. Any thread, any time.
+void HeatGameSetTerrain(int faces, double detail);
+// The size in pixels of the tiles for which the game finds the lights that reach them: 16, as on the PS4, or 32. Any
+// thread, any time.
+void HeatGameSetLighting(int tile);
+
+// How far away grass and bushes are drawn, of the PS4's distance. Any thread, any time.
+void HeatGameSetPlants(double distance);
+
+// How far away scenery is drawn, of the PS4's distance; the smaller an object is, the sooner it is left out. Cars, roads
+// and hills stay. 1: as on the PS4. Any thread, any time.
+void HeatGameSetDrawDistance(double distance);
+
+// The size of the shadow maps, of the PS4's. 1: as on the PS4. At night seen at once, by day when the world is loaded the
+// next time. Any thread, any time.
+void HeatGameSetShadows(double scale);
+// Soft shadows where things meet; smoke, sparks and lens flares; what is done to the finished picture; blur out of focus.
+// 0: as on the PS4, 1: medium, 2: low, for the first and the last one off. Any thread, any time.
+void HeatGameSetOcclusion(int lowered);
+void HeatGameSetEffects(int lowered);
+void HeatGameSetPostProcess(int lowered);
+void HeatGameSetDepthOfField(int lowered);
+// 1: as on the PS4, 0: none. Any thread, any time.
+void HeatGameSetMotionBlur(int on);
 
 // How long the game's job threads look for more work before they sleep. 250: as on the PS4. Any thread, any time.
 void HeatGameSetJobWait(double microseconds);

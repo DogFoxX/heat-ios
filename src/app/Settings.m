@@ -270,35 +270,39 @@ static NSString *Capitalized(NSString *value) { return value.capitalizedString; 
         if (HeatChoiceFits(HeatTextureQualitySetting, @"normal") != normal_fits) [me set:HeatRenderScaleSetting to:@(value).stringValue];
     })];
     [graphics addArrangedSubview:HeatDivider()];
-    NSArray<NSString *> *textures = HeatSettingValues(HeatTextureQualitySetting);
-    [graphics addArrangedSubview:HeatDropdownWithout(TooMuch(HeatTextureQualitySetting), @"Texture Quality", textures,
-                                                     Names(textures, HeatTextureQualityName), HeatTextureQuality(),
-                                                     HeatTextureQualityHelp(), ^(NSString *value) {
-        [me set:HeatTextureQualitySetting to:value];
+    NSArray<NSString *> *presets = HeatSettingValues(HeatGraphicsPresetSetting);
+    const BOOL custom = [HeatSetting(HeatGraphicsPresetSetting) isEqualToString:@"custom"];
+    [graphics addArrangedSubview:HeatDropdown(@"Graphics Preset", presets, Names(presets, HeatPresetName), HeatSetting(HeatGraphicsPresetSetting),
+                                              custom ? @"Choose each setting below" : nil, ^(NSString *value) {
+        [me set:HeatGraphicsPresetSetting to:value];
+    })];
+    UIView *(^choice)(NSString *) = ^UIView *(NSString *setting) {
+        NSArray<NSString *> *values = HeatSettingValues(setting);
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        for (NSString *value in values) [names addObject:HeatGraphicsName(setting, value)];
+        NSString *now = [setting isEqualToString:HeatTextureQualitySetting] ? HeatTextureQuality() : HeatSetting(setting);
+        return HeatDropdownWithout(TooMuch(setting), HeatGraphicsTitle(setting), values, names, now, HeatGraphicsHelp(setting),
+                                   ^(NSString *value) { [me set:setting to:value]; });
+    };
+    if (custom) {
+        // Further in, with their lines, so that they are seen to belong to the preset.
+        UIStackView *own = [UIStackView new];
+        own.axis = UILayoutConstraintAxisVertical;
+        own.spacing = graphics.spacing;
+        own.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 24, 0, 0);
+        own.layoutMarginsRelativeArrangement = YES;
+        for (NSString *setting in HeatPresetSettings()) {
+            [own addArrangedSubview:HeatDivider()];
+            [own addArrangedSubview:choice(setting)];
+        }
+        [graphics addArrangedSubview:own];
+    }
+    [graphics addArrangedSubview:HeatDivider()];
+    [graphics addArrangedSubview:HeatToggle(@"Motion Blur", nil, HeatSettingIsOn(HeatMotionBlurSetting), ^(BOOL on) {
+        [me set:HeatMotionBlurSetting to:on ? @"on" : @"off"];
     })];
     [graphics addArrangedSubview:HeatDivider()];
-    NSArray<NSString *> *smooth = HeatSettingValues(HeatAntiAliasingSetting), *filters = HeatSettingValues(HeatAnisotropySetting);
-    [graphics addArrangedSubview:HeatDropdown(@"Anti-Aliasing", smooth, Names(smooth, HeatAntiAliasingName),
-                                              HeatSetting(HeatAntiAliasingSetting), nil, ^(NSString *value) {
-        [me set:HeatAntiAliasingSetting to:value];
-    })];
-    [graphics addArrangedSubview:HeatDivider()];
-    [graphics addArrangedSubview:HeatDropdown(@"Anisotropic Filtering", filters, Names(filters, HeatAnisotropyName),
-                                              HeatSetting(HeatAnisotropySetting), nil, ^(NSString *value) {
-        [me set:HeatAnisotropySetting to:value];
-    })];
-    [graphics addArrangedSubview:HeatDivider()];
-    NSArray<NSString *> *reflections = HeatSettingValues(HeatReflectionsSetting);
-    [graphics addArrangedSubview:HeatDropdown(@"Reflection Quality", reflections, Names(reflections, HeatReflectionsName),
-                                              HeatSetting(HeatReflectionsSetting), HeatReflectionsHelp, ^(NSString *value) {
-        [me set:HeatReflectionsSetting to:value];
-    })];
-    [graphics addArrangedSubview:HeatDivider()];
-    NSArray<NSString *> *details = HeatSettingValues(HeatGeometrySetting);
-    [graphics addArrangedSubview:HeatDropdown(@"Geometry Detail", details, Names(details, HeatGeometryName),
-                                              HeatSetting(HeatGeometrySetting), HeatGeometryHelp, ^(NSString *value) {
-        [me set:HeatGeometrySetting to:value];
-    })];
+    [graphics addArrangedSubview:choice(HeatDepthOfFieldSetting)];
 
     UIStackView *upscaling = HeatSection(page, @"Upscaling");
     UIView *enable = HeatToggle(@"MetalFX Upscaling", @"Draws the game at a lower resolution and upscales it to the Render Scale's. "

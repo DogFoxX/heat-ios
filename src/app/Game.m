@@ -106,10 +106,9 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
     self.view.backgroundColor = UIColor.blackColor;
     HeatStartTextures();
     [self applyScale];
-    HeatApplyAntiAliasing();
-    HeatApplyAnisotropy();
-    HeatApplyReflections();
-    HeatApplyGeometry();
+    HeatApplyPreset();
+    HeatApplyGraphics(HeatDepthOfFieldSetting);
+    HeatApplyMotionBlur();
     // On the PS4 its job threads own their cores. Here each look for work costs power, and the renderer its core.
     HeatGameSetJobWait(20);
     HeatApplyPacing();
@@ -207,14 +206,12 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
         [self applyRefresh];
     } else if ([what isEqualToString:@"pacing"]) {
         HeatApplyPacing();
-    } else if ([what isEqualToString:HeatAntiAliasingSetting]) {
-        HeatApplyAntiAliasing();
-    } else if ([what isEqualToString:HeatAnisotropySetting]) {
-        HeatApplyAnisotropy();
-    } else if ([what isEqualToString:HeatGeometrySetting]) {
-        HeatApplyGeometry();
-    } else if ([what isEqualToString:HeatReflectionsSetting]) {
-        HeatApplyReflections();
+    } else if ([what isEqualToString:HeatGraphicsPresetSetting]) {
+        HeatApplyPreset();
+    } else if ([HeatPresetSettings() containsObject:what] || [what isEqualToString:HeatDepthOfFieldSetting]) {
+        HeatApplyGraphics(what);
+    } else if ([what isEqualToString:HeatMotionBlurSetting]) {
+        HeatApplyMotionBlur();
     } else if ([what isEqualToString:@"remap"]) {
         [self showRemap];
     } else if ([what isEqualToString:@"rumble"]) {
