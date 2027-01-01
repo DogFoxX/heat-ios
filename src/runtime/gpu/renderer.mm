@@ -132,7 +132,7 @@ void Renderer::Present(uint64_t address) {
 void Renderer::WatchFlicker(uint64_t shown) {
     constexpr size_t kMostPictures = 48, kEach = Flicker::kCells * 4;
     const uint64_t since = std::exchange(watched_number_, textures_.number());
-    if (!HeatLogIsDebug() || commands_.timed()) return;
+    if (!HeatLogIsDebug()) return;
     if (!watched_) watched_ = std::make_shared<Watched>();
     const auto read = std::find_if(std::begin(watched_->reads), std::end(watched_->reads), [](const auto &r) { return !r.busy; });
     id<MTLComputePipelineState> pipeline = pipelines_.Brightness();
