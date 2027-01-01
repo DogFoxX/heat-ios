@@ -27,7 +27,10 @@ float Float(uint32_t bits) {
 }
 
 MTLTextureType TypeOf(gcn::View view) {
-    return view == gcn::View::k3D ? MTLTextureType3D : view == gcn::View::k2DArray ? MTLTextureType2DArray : MTLTextureType2D;
+    return view == gcn::View::k3D           ? MTLTextureType3D
+           : view == gcn::View::k2DArray   ? MTLTextureType2DArray
+           : view == gcn::View::kCubeArray ? MTLTextureTypeCubeArray
+                                           : MTLTextureType2D;
 }
 
 bool WritesStencil(const DepthTest &test) {
@@ -393,7 +396,7 @@ void Renderer::ResolveTexture(const ShaderStage &stage, uint32_t index, std::vec
     Texture t;
     t.resource = index;
     t.slot = uint32_t(stage.program->slot(index));
-    t.type = TypeOf(good ? gcn::ViewOf(description, r.array) : r.array ? gcn::View::k2DArray : gcn::View::k2D);
+    t.type = TypeOf(good ? gcn::ViewOf(description, r) : r.array ? gcn::View::k2DArray : gcn::View::k2D);
     t.written = r.storage;
     t.description = description;
     if (r.storage) t.only = int(description.base_level);

@@ -39,6 +39,11 @@ const Helper kHelpers[] = {
                "    return a.z >= a.x && a.z >= a.y ? -d.y : a.y >= a.x ? (d.y < 0.0f ? -d.z : d.z) : -d.y; }\n"},
     {"cube_axis", "static inline float cube_axis(float3 d) { float3 a = abs(d);\n"
                   "    return 2.0f * (a.z >= a.x && a.z >= a.y ? d.z : a.y >= a.x ? d.y : d.x); }\n"},
+    // A program gives the side and the place on it. Only from a direction does Metal mix the sides where they meet, as the console does.
+    {"cube_way", "static inline float3 cube_way(float2 at, float layer) { uint side = uint(layer) & 7u; float2 p = at * 2.0f - 3.0f;\n"
+                 "    float3 x = float3(side & 1u ? -1.0f : 1.0f, -p.y, side & 1u ? p.x : -p.x), y = float3(p.x, side & 1u ? -1.0f : 1.0f, side & 1u ? -p.y : p.y);\n"
+                 "    float3 z = float3(side & 1u ? -p.x : p.x, -p.y, side & 1u ? -1.0f : 1.0f);\n"
+                 "    return side < 2u ? x : side < 4u ? y : z; }\n"},
     // The console counts eight layers for each cube of an array.
     {"cube_layer", "static inline uint cube_layer(float x) { uint i = uint(x); return i - (i >> 3) * 2u; }\n"},
     // The middle of three numbers; the smallest one if one of them is not a number, as on the console.
@@ -888,8 +893,11 @@ struct Writer {
         std::string at = "float2(" + x + ", " + y + ")", layer;
         if (view == gcn::View::k3D) at = "float3(" + x + ", " + y + ", " + next() + ")";
         else if (view == gcn::View::k2DArray) layer = std::string(cube ? "cube_layer(" : "uint(") + "rint(max(" + next() + ", 0.0f)))";
-        else if (i.array) a++;
-        if (cube) at += " - 1.0f"; // the sides of a cube are from 1 to 2
+        else if (view == gcn::View::kCubeArray) {
+            const std::string side = "rint(max(" + next() + ", 0.0f))";
+            at = "cube_way(" + at + ", " + side + ")", layer = "uint(" + side + ") >> 3u";
+        } else if (i.array) a++;
+        if (cube && view != gcn::View::kCubeArray) at += " - 1.0f"; // the sides of a cube are from 1 to 2
         const std::string last = leveled || limits ? next() : "";
         if (lod) {
             uint32_t to = i.data;
@@ -1608,7 +1616,7 @@ struct Writer {
         const auto view = gcn::View(s & 3);
         const auto kind = NumberKind(s >> 2 & 3);
         if (r.compares) return view == gcn::View::k2DArray ? "depth2d_array<float>" : "depth2d<float>";
-        const std::string type = view == gcn::View::k3D ? "texture3d<" : view == gcn::View::k2DArray ? "texture2d_array<" : "texture2d<";
+        const std::string type = view == gcn::View::k3D ? "texture3d<" : view == gcn::View::k2DArray ? "texture2d_array<" : view == gcn::View::kCubeArray ? "texturecube_array<" : "texture2d<";
         return type + (kind == NumberKind::kUint ? "uint" : kind == NumberKind::kSint ? "int" : "float") + (r.storage ? r.read ? ", access::read_write>" : ", access::write>" : ">");
     }
 
@@ -1891,10 +1899,13 @@ struct Writer {
 } // namespace
 
 NumberKind KindOf(const ImageDescriptor &d) { return d.num_format == kUint ? NumberKind::kUint : d.num_format == kSint ? NumberKind::kSint : NumberKind::kFloat; }
-View ViewOf(const ImageDescriptor &d, bool array) {
+View ViewOf(const ImageDescriptor &d, const Resource &r) {
     if (d.type == kImage3D) return View::k3D;
-    if (d.type == kImageCube) return View::k2DArray; // the side is given even without the mark for arrays
-    return array && (d.type == kImage2DArray || d.type == kImage2DSamplesArray) ? View::k2DArray : View::k2D;
+    if (d.type == kImageCube) { // the side is given even without the mark for arrays
+        const bool whole = d.width == d.height && d.last_array > d.base_array && (d.last_array - d.base_array + 1) % 6 == 0;
+        return whole && !r.flat && !r.storage && !r.compares ? View::kCubeArray : View::k2DArray;
+    }
+    return r.array && (d.type == kImage2DArray || d.type == kImage2DSamplesArray) ? View::k2DArray : View::k2D;
 }
 
 std::vector<uint32_t> ShapeOf(const Program &p, const std::vector<uint32_t> &words) {
@@ -1914,7 +1925,7 @@ std::vector<uint32_t> ShapeOf(const Program &p, const std::vector<uint32_t> &wor
         case Resource::kImage: {
             const ImageDescriptor d = DecodeImage(w);
             const bool bound = d.valid && d.base_address;
-            const View view = bound ? ViewOf(d, r.array) : r.array ? View::k2DArray : View::k2D;
+            const View view = bound ? ViewOf(d, r) : r.array ? View::k2DArray : View::k2D;
             uint32_t s = uint32_t(view) | uint32_t(bound ? KindOf(d) : NumberKind::kFloat) << 2;
             if (bound) s |= uint32_t(d.type == kImageCube) << 4 | uint32_t(d.type == kImage1D || d.type == kImage1DArray) << 5;
             if (r.storage) s |= bound ? uint32_t(d.dst_sel[0] | d.dst_sel[1] << 3 | d.dst_sel[2] << 6 | d.dst_sel[3] << 9) << 8 : 0;

@@ -962,6 +962,10 @@ id<MTLTexture> TextureStore::View(Picture &p, const gcn::ImageDescriptor &descri
         why_ = "picture with other dimensions than its program expects";
         return nil;
     }
+    if (type == MTLTextureTypeCubeArray && (layers % 6 || p.surface.width != p.surface.height)) {
+        why_ = "cube that has not all of its sides";
+        return nil;
+    }
     if (p.surface.blocks && !SameBlocks(p.format, format)) {
         why_ = "compressed picture in another format";
         if (++unseen_ <= 20) HeatLog("render", "0x%llx: format %lu is asked for as %lu", p.address, (unsigned long)p.format, (unsigned long)format);
@@ -1089,7 +1093,8 @@ id<MTLTexture> TextureStore::Empty(MTLTextureType type, bool integer, bool depth
         commands_.End();
     } else {
         const uint32_t zero[4] = {};
-        [texture replaceRegion:MTLRegionMake3D(0, 0, 0, 1, 1, 1) mipmapLevel:0 slice:0 withBytes:zero bytesPerRow:integer ? 16 : 4 bytesPerImage:0];
+        for (NSUInteger side = 0; side < (type == MTLTextureTypeCubeArray ? 6 : 1); side++)
+            [texture replaceRegion:MTLRegionMake3D(0, 0, 0, 1, 1, 1) mipmapLevel:0 slice:side withBytes:zero bytesPerRow:integer ? 16 : 4 bytesPerImage:0];
     }
     return texture;
 }

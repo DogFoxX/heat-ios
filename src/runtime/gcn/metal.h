@@ -12,9 +12,9 @@ namespace gcn {
 std::vector<uint32_t> ShapeOf(const Program &program, const std::vector<uint32_t> &words);
 
 // How a picture has to be bound.
-enum class View : uint8_t { k2D, k2DArray, k3D };
+enum class View : uint8_t { k2D, k2DArray, k3D, kCubeArray };
 NumberKind KindOf(const ImageDescriptor &image);
-View ViewOf(const ImageDescriptor &image, bool array);
+View ViewOf(const ImageDescriptor &image, const Resource &resource);
 
 // The program's table of numbers (`constant uint *n`): the words it needs, then these.
 struct Extra {

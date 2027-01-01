@@ -483,7 +483,7 @@ struct Reader {
                 (r.kind == Resource::kImage && known.storage != r.storage))
                 continue;
             known.read |= r.read, known.written |= r.written, known.atomic |= r.atomic, known.array |= r.array, known.formatted |= r.formatted;
-            known.levels |= r.levels, known.indexed |= r.indexed, known.reach = std::max(known.reach, r.reach);
+            known.levels |= r.levels, known.flat |= r.flat, known.indexed |= r.indexed, known.reach = std::max(known.reach, r.reach);
             return int16_t(n);
         }
         p.resources.push_back(r);
@@ -523,6 +523,7 @@ struct Reader {
                         r.levels = i.operation == op::image_load_mip || i.operation == op::image_store_mip;
                         const bool own = i.operation >= op::image_sample && i.operation != op::image_get_lod;
                         r.compares = own && (i.operation & 8) && i.operation < op::image_get_lod;
+                        r.flat = i.operation != op::image_sample_l && i.operation != op::image_sample_lz;
                         p.resource_of[n] = Use(r);
                         if (!samples) continue;
                         Resource s = {.kind = Resource::kSampler};

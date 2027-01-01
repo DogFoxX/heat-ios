@@ -74,6 +74,7 @@ struct Resource {
     bool array = false;                // image: the instructions name a layer
     bool formatted = false;            // buffer: by the descriptor's format
     bool levels = false;               // image: an access names a level
+    bool flat = false;                 // image: an access is not a plain sample at a given level
     bool indexed = false;              // constants: at places known only when it runs
     uint32_t reach = 0;                // constants: words that are read at known places
 };
