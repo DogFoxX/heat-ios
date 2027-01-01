@@ -5,6 +5,8 @@
 #include <objc/runtime.h>
 #include <os/lock.h>
 
+void HeatTraceGPU(void); // gpu/commands.mm: what the chip has begun and not finished
+
 enum { kSlots = 256, kMostFailures = 24 };
 static const double kLong = 2; // seconds
 
@@ -24,11 +26,12 @@ static void Failed(id<MTLCommandBuffer> buffer, const Waiting *was) {
     os_unfair_lock_lock(&lock);
     const int number = ++failures;
     os_unfair_lock_unlock(&lock);
-    if (number > kMostFailures) return;
+    // All but the one at fault are victims, so that one is said however many came before.
+    const bool victim = [buffer.error.localizedDescription containsString:@"ictim"];
+    if (number > kMostFailures && (victim || number > 400)) return;
     NSError *error = buffer.error;
     NSError *cause = error.userInfo[NSUnderlyingErrorKey];
     NSString *text = error.localizedDescription ?: @"";
-    const bool victim = [text containsString:@"nnocentVictim"] || [text containsString:@"victim"];
     HeatLog("gpu", "command buffer %s (queue %s, by %s) failed %.1f s after its start, %.1f ms on the GPU: %s (%ld, cause %ld)%s",
             was->label, was->queue, HeatCodePlace(was->maker), CFAbsoluteTimeGetCurrent() - was->since,
             MAX(0, buffer.GPUEndTime - buffer.GPUStartTime) * 1000, text.UTF8String, (long)error.code, (long)cause.code,
@@ -109,6 +112,8 @@ double HeatCheckGPU(void) {
     for (int i = 0; i < count; i++)
         HeatLog("gpu", "  %s (queue %s, by %s): %.1f s, %s", list[i].label, list[i].queue, HeatCodePlace(list[i].maker),
                 now - list[i].since, status[i] >= (long)MTLCommandBufferStatusScheduled ? "with the GPU" : "waits for others");
+    // On a thread of its own: it asks the driver, and nobody knows whether that answers then.
+    if (count && !stuck) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ HeatTraceGPU(); });
     if (longest >= kLong) stuck = true;
     else if (stuck) {
         stuck = false;

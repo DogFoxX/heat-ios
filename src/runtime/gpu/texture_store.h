@@ -155,6 +155,9 @@ class TextureStore {
     Picture *Drawn(uint64_t address);
     // One that was drawn in this memory, for programs that read it as plain bytes.
     Picture *DrawnIn(uint64_t address, uint64_t bytes);
+    // Those whose first part was drawn after the write `number`, in that order.
+    std::vector<Picture *> DrawnSince(uint64_t number);
+    uint64_t number() const { return number_; }
 
     void Presented(); // one more; forgets what has not been used for long
     void FinishClears(Picture &picture);

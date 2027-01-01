@@ -16,15 +16,25 @@ constexpr uint64_t kMostAsked = 256 << 20;
 constexpr uint64_t kIdlePairs = 200; // a frame has 5 to 15
 constexpr uint32_t kSamples = 4096; // in one buffer, the most that Metal takes
 
-Commands::Commands(id<MTLDevice> device) : device_(device) {
+// The one renderer there is, for HeatTraceGPU().
+static std::mutex current_lock;
+static Commands *current;
+
+Commands::Commands(id<MTLDevice> device) : device_(device), trace_(device) {
     queue_ = [device newCommandQueueWithMaxCommandBufferCount:128];
     queue_.label = @"heat";
     event_ = [device newEvent];
     before_ = NewBuffer(@"before 1");
     Begin();
+    const std::lock_guard guard(current_lock);
+    current = this;
 }
 
 Commands::~Commands() {
+    {
+        const std::lock_guard guard(current_lock);
+        if (current == this) current = nullptr;
+    }
     Wait();
     while (running_) usleep(100);
 }
@@ -125,6 +135,7 @@ void Commands::Finished(id<MTLCommandBuffer> finished, uint64_t pair) {
     }
     if (finished.status != MTLCommandBufferStatusError) return;
     failed_.push_back(pair);
+    if (!use_.errors) trace_.Report("the chip lost work");
     if (++use_.errors > 8) return;
     HeatLog("render", "%s failed after %.1f ms: %s", finished.label.UTF8String,
             (finished.GPUEndTime - finished.GPUStartTime) * 1000, finished.error.localizedDescription.UTF8String);
@@ -149,6 +160,7 @@ void Commands::Begin() {
 
 void Commands::End() {
     if (kind_ == kNone) return;
+    Ends(false);
     [open_ endEncoding];
     open_ = nil;
     kind_ = kNone;
@@ -169,7 +181,7 @@ id<MTLBlitCommandEncoder> Commands::Blit(NSString *what) {
         }
         open_ = [main_ blitCommandEncoderWithDescriptor:pass];
         used_ = true;
-        if (samples) sampled_.back().encoder = open_;
+        Opened(open_, samples, false);
         open_.label = what;
         kind_ = kBlit;
         encoder_ = ++encoders_;
@@ -195,7 +207,7 @@ id<MTLComputeCommandEncoder> Commands::Compute() {
         }
         open_ = [main_ computeCommandEncoderWithDescriptor:pass];
         used_ = true;
-        if (samples) sampled_.back().encoder = open_;
+        Opened(open_, samples, false);
         open_.label = @"dispatches";
         kind_ = kCompute;
         encoder_ = ++encoders_;
@@ -217,7 +229,7 @@ id<MTLRenderCommandEncoder> Commands::Render(MTLRenderPassDescriptor *pass, NSSt
     }
     open_ = [main_ renderCommandEncoderWithDescriptor:pass];
     used_ = true;
-    if (samples) sampled_.back().encoder = open_;
+    Opened(open_, samples, false);
     open_.label = name;
     kind_ = kRender;
     encoder_ = ++encoders_;
@@ -228,17 +240,18 @@ id<MTLRenderCommandEncoder> Commands::Render(MTLRenderPassDescriptor *pass, NSSt
 
 id<MTLBlitCommandEncoder> Commands::BlitBefore() {
     if (kind_before_ != kBlit) {
+        Ends(true);
         [open_before_ endEncoding];
         MTLBlitPassDescriptor *pass = [MTLBlitPassDescriptor new];
         id<MTLCounterSampleBuffer> samples;
         uint32_t first;
-        if (TakeSamples(2, &samples, &first)) {
+        if (TakeSamples(2, &samples, &first, true)) {
             pass.sampleBufferAttachments[0].sampleBuffer = samples;
             pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = first;
             pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = first + 1;
         }
         open_before_ = [before_ blitCommandEncoderWithDescriptor:pass];
-        if (samples) sampled_.back().encoder = open_before_;
+        Opened(open_before_, samples, true);
         used_before_ = true;
         open_before_.label = @"uploads";
         kind_before_ = kBlit;
@@ -249,18 +262,19 @@ id<MTLBlitCommandEncoder> Commands::BlitBefore() {
 
 id<MTLComputeCommandEncoder> Commands::ComputeBefore() {
     if (kind_before_ != kCompute) {
+        Ends(true);
         [open_before_ endEncoding];
         // Patches do not depend on each other; the barrier between their two stages is set by hand.
         MTLComputePassDescriptor *pass = [MTLComputePassDescriptor new];
         id<MTLCounterSampleBuffer> samples;
         uint32_t first;
-        if (TakeSamples(2, &samples, &first)) {
+        if (TakeSamples(2, &samples, &first, true)) {
             pass.sampleBufferAttachments[0].sampleBuffer = samples;
             pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = first;
             pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = first + 1;
         }
         open_before_ = [before_ computeCommandEncoderWithDescriptor:pass];
-        if (samples) sampled_.back().encoder = open_before_;
+        Opened(open_before_, samples, true);
         used_before_ = true;
         open_before_.label = @"patches";
         kind_before_ = kCompute;
@@ -273,6 +287,7 @@ void Commands::Commit() {
     @autoreleasepool {
         Settle();
         End();
+        Ends(true);
         [open_before_ endEncoding];
         open_before_ = nil;
         kind_before_ = kNone;
@@ -317,9 +332,24 @@ void Commands::set_timed(bool on) {
     if (timed_) [device_ sampleTimestamps:&processor_start_ gpuTimestamp:&graphics_start_];
 }
 
-bool Commands::TakeSamples(uint32_t count, id<MTLCounterSampleBuffer> *buffer, uint32_t *first) {
+void Commands::Opened(id<MTLCommandEncoder> encoder, id<MTLCounterSampleBuffer> samples, bool before) {
+    if (samples && !taken_) sampled_.back().encoder = encoder;
+    (before ? traced_before_ : traced_) = std::exchange(taken_, nullptr);
+}
+
+void Commands::Ends(bool before) {
+    if (ChipTrace::Part *part = std::exchange(before ? traced_before_ : traced_, nullptr)) trace_.Name(part, before ? open_before_.label : open_.label);
+}
+
+bool Commands::TakeSamples(uint32_t count, id<MTLCounterSampleBuffer> *buffer, uint32_t *first, bool before) {
     *buffer = nil;
-    if (!timed_) return false;
+    if (!timed_) {
+        taken_ = diagnose_ ? trace_.Begin(pair_, done_, before, count) : nullptr;
+        if (!taken_) return false;
+        *buffer = taken_->samples;
+        *first = taken_->first;
+        return true;
+    }
     if (samples_.empty() || samples_.back().used + count > kSamples) {
         MTLCounterSampleBufferDescriptor *d = [MTLCounterSampleBufferDescriptor new];
         for (id<MTLCounterSet> set in device_.counterSets)
@@ -482,3 +512,8 @@ void GuestBuffers::Drop(uint64_t address, uint64_t bytes) {
 }
 
 } // namespace gpu
+
+extern "C" void HeatTraceGPU(void) {
+    const std::lock_guard guard(gpu::current_lock);
+    if (gpu::current) gpu::current->Trace("the chip is stuck");
+}

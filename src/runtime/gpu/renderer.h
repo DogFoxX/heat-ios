@@ -5,6 +5,7 @@
 #include "command_reader.h"
 #include "commands.h"
 #include "draw_state.h"
+#include "flicker.h"
 #include "pipelines.h"
 #include "shader_stage.h"
 #include "submissions.h"
@@ -14,8 +15,10 @@
 #include "world_scaling.h"
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -126,6 +129,7 @@ class Renderer final : public CommandSink {
     void MoveTile(const ShaderStage &stage, const ShaderLibrary::TileWrite &write);
 
     void TimeFrame();
+    void WatchFlicker(uint64_t shown);
 
     // Counts it and returns false.
     bool LeaveOut(const char *reason);
@@ -248,6 +252,16 @@ class Renderer final : public CommandSink {
     uint32_t frame_ = 0;
     uint64_t timed_pair_ = 0;
     double timed_at_ = 0;
+    // For the log: what the pictures of each frame look like, read by the processor once it is done.
+    struct Watched {
+        Flicker flicker;
+        struct Read {
+            id<MTLBuffer> buffer;
+            std::atomic<bool> busy{false};
+        } reads[6];
+    };
+    std::shared_ptr<Watched> watched_;
+    uint64_t watched_number_ = 0;
 };
 
 } // namespace gpu

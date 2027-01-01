@@ -3,6 +3,7 @@
 #pragma once
 #import <Metal/Metal.h>
 
+#include "chip_trace.h"
 #include "guest_memory.h"
 
 #include <atomic>
@@ -133,6 +134,12 @@ class Commands {
     // Names the encoder that an error happens in; costs time on the graphics chip.
     void set_diagnose(bool on) { diagnose_ = on; }
     bool diagnoses() const { return diagnose_; }
+    // For the log, should the chip hang: a program that the open encoder dispatches.
+    void Dispatches(uint64_t program) {
+        if (traced_) trace_.Program(traced_, program);
+    }
+    // To the log: what the chip is at. On any thread.
+    void Trace(const char *why) { trace_.Report(why); }
     bool computes() const { return kind_ == kCompute; } // the open encoder is one for dispatches
     // Since the last call: seconds in which the graphics chip worked on any of it, passes, errors.
     struct Use {
@@ -183,7 +190,7 @@ class Commands {
     std::vector<Written> waiting_;
     uint64_t waiting_pages_[16] = {}; // a bit for each page that has some, by the end of its number
     void Send(id<MTLCommandBuffer> buffer, bool last); // last: the pair is done with it
-    bool TakeSamples(uint32_t count, id<MTLCounterSampleBuffer> *buffer, uint32_t *first);
+    bool TakeSamples(uint32_t count, id<MTLCounterSampleBuffer> *buffer, uint32_t *first, bool before = false);
     Slice TakeFrom(Ring &ring, uint64_t bytes, uint64_t alignment, MTLResourceOptions options);
 
     id<MTLDevice> device_;
@@ -202,6 +209,11 @@ class Commands {
         size_t buffer;
         uint32_t first, count;
     };
+    // Says of an encoder that was just made which samples it got, and of one that ends what it was.
+    void Opened(id<MTLCommandEncoder> encoder, id<MTLCounterSampleBuffer> samples, bool before);
+    void Ends(bool before);
+    ChipTrace trace_;
+    ChipTrace::Part *taken_ = nullptr, *traced_ = nullptr, *traced_before_ = nullptr;
     std::vector<Samples> samples_;
     std::vector<Sampled> sampled_;
     MTLTimestamp processor_start_ = 0, graphics_start_ = 0;

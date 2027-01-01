@@ -1241,6 +1241,14 @@ Picture *TextureStore::DrawnIn(uint64_t address, uint64_t bytes) {
     return nullptr;
 }
 
+std::vector<Picture *> TextureStore::DrawnSince(uint64_t number) {
+    std::vector<Picture *> all;
+    for (const DrawnPlace &d : drawn_)
+        if (d.picture->parts[0].drawn && d.picture->parts[0].number > number && d.picture->clears.empty()) all.push_back(d.picture);
+    std::sort(all.begin(), all.end(), [](const Picture *a, const Picture *b) { return a->parts[0].number < b->parts[0].number; });
+    return all;
+}
+
 void TextureStore::Forget(Picture *picture) {
     bytes_ -= picture->bytes;
     std::erase_if(drawn_, [&](const DrawnPlace &d) { return d.picture == picture; });

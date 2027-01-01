@@ -108,6 +108,7 @@ void Renderer::KeepOrder() {
 void Renderer::Present(uint64_t address) {
     frame_++;
     send_ = false;
+    WatchFlicker(address);
     if (!commands_.empty()) commands_.Commit();
     if (const uint64_t pair = commands_.TakeLost()) textures_.Lost(pair);
     textures_.Presented();
@@ -115,6 +116,55 @@ void Renderer::Present(uint64_t address) {
     TimeFrame();
     if (resolved_.size() > kMostResolved) resolved_.clear();
     anisotropy_ = wanted_anisotropy;
+}
+
+// Which picture of a frame goes black for a moment, for the log.
+void Renderer::WatchFlicker(uint64_t shown) {
+    constexpr size_t kMostPictures = 48, kEach = Flicker::kCells * 4;
+    const uint64_t since = std::exchange(watched_number_, textures_.number());
+    if (!HeatLogIsDebug() || commands_.timed()) return;
+    if (!watched_) watched_ = std::make_shared<Watched>();
+    const auto read = std::find_if(std::begin(watched_->reads), std::end(watched_->reads), [](const auto &r) { return !r.busy; });
+    id<MTLComputePipelineState> pipeline = pipelines_.Brightness();
+    if (read == std::end(watched_->reads) || !pipeline) return;
+    if (!read->buffer) read->buffer = [device_ newBufferWithLength:kMostPictures * kEach options:MTLResourceStorageModeShared];
+    if (!read->buffer) return;
+    std::vector<Flicker::Look> looks;
+    const Picture *const display = textures_.Drawn(shown);
+    id<MTLComputeCommandEncoder> compute = nil;
+    for (const Picture *p : textures_.DrawnSince(since)) {
+        if (looks.size() == kMostPictures) break;
+        if (p->depth || p->surface.width < 240 || p->texture.textureType != MTLTextureType2D || !(p->texture.usage & MTLTextureUsageShaderRead)) continue;
+        switch (p->texture.pixelFormat) {
+            case MTLPixelFormatRGBA16Float: case MTLPixelFormatRG11B10Float: case MTLPixelFormatRGBA8Unorm: case MTLPixelFormatRGBA8Unorm_sRGB:
+            case MTLPixelFormatBGRA8Unorm: case MTLPixelFormatBGRA8Unorm_sRGB: case MTLPixelFormatRGB10A2Unorm: case MTLPixelFormatBGR10A2Unorm:
+            case MTLPixelFormatR16Float: case MTLPixelFormatRG16Float: case MTLPixelFormatR32Float: case MTLPixelFormatRGBA16Unorm: break;
+            default: continue;
+        }
+        if (!compute) {
+            commands_.End(); // what an open one has set is not ours to change
+            compute = commands_.Compute();
+            commands_.Name(@"a look for flicker");
+            [compute setComputePipelineState:pipeline];
+        }
+        [compute setTexture:p->texture atIndex:0];
+        [compute setBuffer:read->buffer offset:looks.size() * kEach atIndex:0];
+        [compute dispatchThreads:MTLSizeMake(Flicker::kAcross, Flicker::kDown, 1) threadsPerThreadgroup:MTLSizeMake(Flicker::kAcross, Flicker::kDown, 1)];
+        char name[64];
+        snprintf(name, sizeof name, "%ux%u 0x%llx format %u", p->surface.width, p->surface.height, p->address, uint32_t(p->texture.pixelFormat));
+        // The pictures for the display take turns.
+        looks.push_back({p == display ? 1 : p->address * 31 + p->surface.width * 7 + uint64_t(p->texture.pixelFormat), name});
+    }
+    if (!compute) return;
+    commands_.End();
+    read->busy = true;
+    commands_.Then([watched = watched_, read, looks = std::move(looks), frame = frame_]() mutable {
+        const auto *values = static_cast<const uint32_t *>(read->buffer.contents);
+        for (Flicker::Look &look : looks)
+            for (size_t c = 0; c < Flicker::kCells; c++, values++) look.bright[c] = Flicker::Small(*values & 0xFFFF), look.bad[c] = Flicker::Small(*values >> 16);
+        read->busy = false;
+        for (const std::string &line : watched->flicker.Frame(frame, looks, 1)) HeatLog("flicker", "%s", line.c_str());
+    });
 }
 
 // Now and then what the graphics chip spends one frame on, for the log.
@@ -1121,6 +1171,7 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
     if (commands_.diagnoses() && commands_.encoder() != before)
         commands_.Name([NSString stringWithFormat:@"programs from 0x%llx on", stage.program->address]);
     if (commands_.timed()) commands_.Name([NSString stringWithFormat:@"program 0x%llx", stage.program->address]);
+    commands_.Dispatches(stage.program->address);
     Select(compute, commands_.encoder(), true);
     if (bound_->pipeline != pipeline) [compute setComputePipelineState:pipeline];
     bound_->pipeline = pipeline;
