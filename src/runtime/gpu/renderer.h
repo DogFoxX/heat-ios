@@ -68,7 +68,7 @@ class Renderer final : public CommandSink {
     bool Show(uint64_t address, uint32_t format, id<MTLTexture> to);
 
     struct Counts {
-        uint32_t draws = 0, dispatches = 0, passes = 0, patches = 0, rectangles = 0, jobs = 0, barriers = 0, copies = 0, waits = 0, unmet = 0;
+        uint32_t draws = 0, dispatches = 0, passes = 0, patches = 0, rectangles = 0, jobs = 0, barriers = 0, copies = 0, moves = 0, waits = 0, unmet = 0;
         double shader_seconds = 0, texture_seconds = 0;
         // Not done, by reason; see kReasons in renderer.mm.
         std::map<const char *, uint32_t> left_out;
@@ -125,6 +125,10 @@ class Renderer final : public CommandSink {
     // MetalFX before the program that brings it to the frame, see world_tables.h. Null: the program stays as it is.
     id<MTLTexture> EnlargeWorld(const ShaderStage &stage, const DispatchCall &call, WorldScaling *scaling);
     void BindWorld(const ShaderStage &stage, const WorldScaling &scaling, id<MTLTexture> large);
+    void ReadsMemory(uint64_t program, uint64_t address, uint64_t bytes);
+    // The game's moves of its memory. Whatever else the game asks for, FinishMove() comes first.
+    bool Moves(const ShaderStage &stage, const uint32_t groups[3]);
+    void FinishMove();
     // That program by ours, where nothing is left to filter.
     bool MakeFrame(const ShaderStage &stage, const WorldScaling &scaling, id<MTLTexture> large, id<MTLComputeCommandEncoder> compute);
     // See TextureStore::Packed().
@@ -221,6 +225,8 @@ class Renderer final : public CommandSink {
     uint16_t pass_written_ = 0; // bit per colour target, 8: depth, 9: only the stencil
     bool due_ = false;          // see Uses()
     JobOrder order_;
+    MemoryMove moving_;      // not with the chip yet; 0 bytes: none
+    uint64_t moving_program_ = 0;
     bool ordered_ = false;      // Bind() tells it what it binds
     bool send_ = false;         // enough for a pair: off with it before the next pass
     // Passes that patches were drawn in, by their targets, and the last frame in which.

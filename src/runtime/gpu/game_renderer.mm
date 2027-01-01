@@ -431,10 +431,10 @@ class Game final : public GameRenderer, private Host {
         const uint64_t frames = flips_ - reported_flips_;
         const double each = double(std::max<uint64_t>(1, frames));
         HeatLogDebug("render", "%.1f fps; each frame %.1f ms of the processor (%.1f for programs, %.1f for textures), %.1f ms of the graphics "
-                     "chip, %.0f draws, %.0f dispatches, %.0f passes, %.1f pairs of command buffers, %.0f patches, %.0f jobs with %.0f waits",
+                     "chip, %.0f draws, %.0f dispatches, %.0f passes, %.1f pairs of command buffers, %.0f patches, %.0f jobs with %.0f waits, %.0f moves of memory",
                      double(frames) / seconds, busy_ * 1000 / each, counts.shader_seconds * 1000 / each,
                      counts.texture_seconds * 1000 / each, use.seconds * 1000 / each, counts.draws / each, counts.dispatches / each,
-                     counts.passes / each, use.pairs / each, counts.patches / each, counts.jobs / each, counts.barriers / each);
+                     counts.passes / each, use.pairs / each, counts.patches / each, counts.jobs / each, counts.barriers / each, counts.moves / each);
         if (HeatLogIsDebug()) HeatLogCores();
         const PipelineCache::Use built = PipelineCache::Shared().TakeUse();
         HeatLogDebug("render", "of %.1f s: %.1f s without work, %.1f s for signals, %.1f s for the graphics chip, %.1f s for programs and "

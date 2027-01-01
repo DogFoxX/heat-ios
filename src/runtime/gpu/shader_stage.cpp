@@ -182,7 +182,7 @@ bool ShaderLibrary::Image(const ShaderStage &stage, size_t resource, gcn::ImageD
     return image->valid && image->base_address;
 }
 
-bool ShaderLibrary::Moves(const ShaderStage &stage, uint64_t groups, Move *move) const {
+bool ShaderLibrary::Moves(const ShaderStage &stage, uint64_t groups, MemoryMove *move, uint64_t *numbers) const {
     const ShaderProgram &p = *stage.program;
     // 64 threads a group, each copies word source[c[2] + i] to target[c[1] + i] if i < c[0].
     // `replay` counts what it finds in a recording.
@@ -196,9 +196,10 @@ bool ShaderLibrary::Moves(const ShaderStage &stage, uint64_t groups, Move *move)
     uint32_t c[3];
     if (!good || !read_(context_, constants.base_address, c, sizeof c)) return false;
     const uint64_t from = source.size_bytes() / 4, to = target.size_bytes() / 4;
-    const uint64_t words = std::min({groups * 64, uint64_t(c[0]), from > c[2] ? from - c[2] : 0, to > c[1] ? to - c[1] : 0});
+    const uint64_t words = std::min({groups * 64, uint64_t(c[0]), to > c[1] ? to - c[1] : 0});
+    *numbers = constants.base_address;
     *move = {source.base_address + uint64_t(c[2]) * 4, target.base_address + uint64_t(c[1]) * 4, words * 4};
-    return words != 0;
+    return words && c[2] + words <= from; // past the end it reads zeros
 }
 
 bool ShaderLibrary::Tile(const ShaderStage &stage, const uint32_t groups[3], TileWrite *write) const {

@@ -132,10 +132,13 @@ class TextureStore {
 
     // By the open encoder. `area`: it changed nothing else. `stencil`: only that, not the depth.
     void Wrote(Picture &picture, uint32_t level, uint32_t layer, const ShaderLibrary::Area *area = nullptr, bool stencil = false);
+    // Whether the chip wrote there, as far as is still known: what the processor reads there may be old.
+    bool ChipWrote(uint64_t address, uint64_t bytes) const { return writes_.Newer(address, bytes, 0).by_gpu; }
     // Pictures in plain rows are what the game's own code reads: where plants may grow, how bright the world is. It
     // has the chip copy them there, waits for that and looks at its memory. So what was drawn to such a picture
     // goes there too, before the game is told that the chip is done.
     void GiveBack();
+    bool owes() const { return !owed_.empty(); } // whether that has something to do
     // The game compresses tiles into a plain picture with a texel for each block, and draws with the compressed
     // one in the same memory. Both take up to 64 MiB. So once there is the compressed one, a tile goes into a
     // small texture and from there to its place. Packed(): the compressed picture that `description` writes to,

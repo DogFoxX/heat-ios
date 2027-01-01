@@ -58,13 +58,18 @@ void Renderer::Run(Queue &queue, uint64_t address, uint32_t words) {
     @autoreleasepool {
         submissions_.Settle(commands_.settled());
         if (!submissions_.Submit(queue, address, words)) LeaveOut("commands outside the game's memory");
+        FinishMove();
     }
 }
 
 void Renderer::Then(Queue &queue, std::function<void()> work) {
     @autoreleasepool {
         submissions_.Settle(commands_.settled());
-        submissions_.Then(queue, std::move(work));
+        submissions_.Then(queue, [this, work = std::move(work)] {
+            FinishMove();
+            work();
+        });
+        FinishMove();
     }
 }
 
@@ -72,6 +77,7 @@ bool Renderer::Continue(bool force) {
     @autoreleasepool {
         submissions_.Settle(commands_.settled());
         counts_.unmet += submissions_.Continue(force);
+        FinishMove();
     }
     return submissions_.stopped();
 }
@@ -695,6 +701,7 @@ bool Renderer::Ready(const std::vector<ShaderStage> &stages) {
 }
 
 void Renderer::OnDraw(Queue &queue, const DrawCall &call) {
+    FinishMove();
     const Registers &registers = queue.registers;
     const uint32_t *r = registers.value;
     queue.registers.changed = 0;
@@ -1203,40 +1210,106 @@ void Renderer::MoveTile(const ShaderStage &stage, const ShaderLibrary::TileWrite
     SetBuffer(kCompute, uint32_t(stage.program->slot(write.resource)), slice.buffer, slice.offset);
 }
 
+// Programs that ask which tiles were drawn to: all of those of a target that was.
+void Renderer::ReadsMemory(uint64_t program, uint64_t address, uint64_t bytes) {
+    tiles_.EachDrawn(address, bytes, [&](uint64_t from, uint64_t length) {
+        const GuestBuffers::Place tiles = guest_.At(from, length);
+        if (!tiles.buffer) return false;
+        [commands_.Blit(@"fills of tiles") fillBuffer:tiles.buffer range:NSMakeRange(tiles.offset, std::min(length, tiles.available)) value:0xFF];
+        return true;
+    });
+    if (const Picture *p = textures_.DrawnIn(address, bytes)) {
+        LeaveOut("picture read as plain memory");
+        if (said_[std::to_string(address)]++ == 0 && said_.size() <= 12)
+            HeatLog("render", "program 0x%llx reads the picture 0x%llx (%ux%u) as memory", program, p->address, p->surface.width, p->surface.height);
+    }
+}
+
+// Moves of the game's memory wait until something else comes, see MemoryMove. False: it is no move, or one that only the
+// program can do.
+bool Renderer::Moves(const ShaderStage &stage, const uint32_t groups[3]) {
+    MemoryMove move;
+    uint64_t numbers;
+    if (groups[1] != 1 || groups[2] != 1 || !shaders_.Moves(stage, groups[0], &move, &numbers) || (move.source | move.target) & 3) return false;
+    // What is to be moved must be known here, not only once the chip has written it.
+    if (moving_.Writes(numbers, 12) || commands_.Waits(numbers, 12) || textures_.ChipWrote(numbers, 12)) return false;
+    counts_.moves++;
+    if (moving_.Join(move)) return true;
+    FinishMove();
+    // All that sends work off comes before the move begins: signals that follow it go off with the pair that is open now.
+    KeepOrder();
+    if (std::exchange(send_, false)) commands_.Commit();
+    moving_ = move;
+    moving_program_ = stage.program->address;
+    return true;
+}
+
+void Renderer::FinishMove() {
+    if (!moving_.bytes) return;
+    const MemoryMove m = std::exchange(moving_, {});
+    ReadsMemory(moving_program_, m.source, m.bytes);
+    tiles_.Written(m.target, m.bytes);
+    const GuestBuffers::Place from = guest_.At(m.source, m.bytes), to = guest_.At(m.target, m.bytes);
+    id<MTLComputePipelineState> words = pipelines_.CopyWords();
+    if (!from.buffer || !to.buffer || from.available < m.bytes || to.available < m.bytes || !words) return void(LeaveOut("move of memory"));
+    if (commands_.Waits(m.source, m.bytes) || commands_.Waits(m.target, m.bytes)) commands_.Settle();
+    if (commands_.timed()) commands_.End();
+    id<MTLComputeCommandEncoder> compute = commands_.Compute();
+    if (commands_.timed()) commands_.Name(@"moves of memory");
+    commands_.Dispatches(moving_program_);
+    Select(compute, commands_.encoder(), kDispatches);
+    if (bound_->pipeline != words) [compute setComputePipelineState:words];
+    bound_->pipeline = words;
+    const auto copy = [&](const GuestBuffers::Place &source, const GuestBuffers::Place &target) {
+        SetBuffer(kCompute, 0, source.buffer, source.offset);
+        SetBuffer(kCompute, 1, target.buffer, target.offset);
+        KeepApart(compute);
+        [compute dispatchThreads:MTLSizeMake(m.bytes / 4, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+    };
+    order_.Begin();
+    order_.Memory(m.source, m.bytes, false);
+    if (m.Overlaps()) {
+        const Slice between = commands_.TakePrivate(m.bytes);
+        if (!between.buffer) return void(LeaveOut("move of memory"));
+        const GuestBuffers::Place middle{between.buffer, between.offset, m.bytes};
+        const auto *name = static_cast<const uint8_t *>((__bridge const void *)between.buffer) + between.offset;
+        order_.Picture(name, true);
+        copy(from, middle);
+        order_.Begin();
+        order_.Picture(name, false);
+        order_.Memory(m.target, m.bytes, true);
+        copy(middle, to);
+    } else {
+        order_.Memory(m.target, m.bytes, true);
+        copy(from, to);
+    }
+    textures_.MemoryChanged(m.target, m.bytes, true);
+    commands_.Note({m.target, m.bytes, m.source, 0});
+    writes_++;
+}
+
 void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
     const Registers &registers = queue.registers;
     queue.registers.changed = 0;
     counts_.dispatches++;
-    KeepOrder();
-    if (std::exchange(send_, false)) commands_.Commit();
     const double start = Seconds();
     shaders_.ForDispatch(registers, &stages_);
     counts_.shader_seconds += Seconds() - start;
     if (!Ready(stages_)) return;
     const ShaderStage &stage = stages_[0];
+    if (!call.indirect && Moves(stage, call.groups)) return;
+    FinishMove();
+    KeepOrder();
+    if (std::exchange(send_, false)) commands_.Commit();
     if (!call.indirect && !(call.groups[0] && call.groups[1] && call.groups[2])) return;
     id<MTLComputePipelineState> pipeline = pipelines_.Dispatch(*stage.program);
     if (!pipeline) return void(LeaveOut("compute program does not compile"));
 
     if (!NoteTileFill(stage)) {
         const std::vector<gcn::Resource> &all = stage.program->resources();
-        for (uint32_t i = 0; i < all.size(); i++) {
-            gcn::BufferDescriptor d;
-            if (all[i].written || !ShaderLibrary::Buffer(stage, i, &d)) continue;
-            // Programs that ask which tiles were drawn to: all of those of a target that was.
-            tiles_.EachDrawn(d.base_address, d.size_bytes(), [&](uint64_t address, uint64_t bytes) {
-                const GuestBuffers::Place tiles = guest_.At(address, bytes);
-                if (!tiles.buffer) return false;
-                [commands_.Blit(@"fills of tiles") fillBuffer:tiles.buffer range:NSMakeRange(tiles.offset, std::min(bytes, tiles.available)) value:0xFF];
-                return true;
-            });
-            if (const Picture *p = textures_.DrawnIn(d.base_address, d.size_bytes())) {
-                LeaveOut("picture read as plain memory");
-                if (said_[std::to_string(d.base_address)]++ == 0 && said_.size() <= 12)
-                    HeatLog("render", "program 0x%llx reads the picture 0x%llx (%ux%u) as memory", stage.program->address,
-                            p->address, p->surface.width, p->surface.height);
-            }
-        }
+        for (uint32_t i = 0; i < all.size(); i++)
+            if (gcn::BufferDescriptor d; !all[i].written && ShaderLibrary::Buffer(stage, i, &d))
+                ReadsMemory(stage.program->address, d.base_address, d.size_bytes());
         for (uint32_t i = 0; i < all.size(); i++)
             if (gcn::BufferDescriptor d; all[i].written && ShaderLibrary::Buffer(stage, i, &d)) tiles_.Written(d.base_address, d.size_bytes());
     }
@@ -1290,8 +1363,9 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
         KeepApart(compute);
         [compute dispatchThreadgroups:MTLSizeMake(call.groups[0], call.groups[1], call.groups[2]) threadsPerThreadgroup:each];
     }
-    ShaderLibrary::Move move;
-    if (shaders_.Moves(stage, groups, &move)) commands_.Note({move.target, move.bytes, move.source, 0});
+    MemoryMove move;
+    uint64_t numbers;
+    if (shaders_.Moves(stage, groups, &move, &numbers)) commands_.Note({move.target, move.bytes, move.source, 0});
     if (tile_.to) textures_.PutTile(tile_.texture, *tile_.to, write.area);
     tile_ = {};
     for (const Texture &t : bindings_[0]) {
@@ -1301,16 +1375,21 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
 }
 
 void Renderer::OnSignal(Queue &queue, const Signal &signal) {
+    // The game has a signal after each of its moves. It learns of it once the chip is done with the pair, so the move may
+    // still wait for the next one, if only it goes off with that pair.
+    if (signal.kind == Signal::kChipClock || textures_.owes()) FinishMove();
     textures_.GiveBack();
     if (signal.address) labels_.insert(signal.address & ~3ull);
     host_.OnSignal(queue, signal);
     if (commands_.ended() < kEncodersPerPair) return;
+    FinishMove();
     // Not in the middle of a pass: that would store and load all of its targets once more.
     send_ = pass_number_ && commands_.encoder() == pass_number_;
     if (!send_) commands_.Commit();
 }
 
 void Renderer::OnWrite(Queue &, uint64_t address, const uint32_t *values, uint32_t count) {
+    FinishMove();
     if (count <= 2 && labels_.count(address & ~3ull)) {
         // Signals are written by the processor once the work before them is done. What the graphics
         // chip writes there could come before one that the game asked for earlier.
@@ -1337,6 +1416,7 @@ void Renderer::OnWrite(Queue &, uint64_t address, const uint32_t *values, uint32
 
 void Renderer::OnCopy(Queue &, const Copy &copy) {
     if (!copy.bytes) return;
+    FinishMove();
     const auto find = [&](Copy::Place place, uint64_t address) -> GuestBuffers::Place {
         if (place == Copy::kMemory) return guest_.At(address, copy.bytes);
         if (address >= kSharedDataBytes) return {};

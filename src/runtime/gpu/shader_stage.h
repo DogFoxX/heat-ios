@@ -3,6 +3,7 @@
 #include "../gcn/descriptors.h"
 #include "../gcn/metal.h"
 #include "command_reader.h"
+#include "memory_moves.h"
 #include "surface.h"
 
 #include <functional>
@@ -69,10 +70,8 @@ class ShaderLibrary {
 
     // The game moves textures and meshes about in its memory with one program that copies words. If
     // the stage is that one: what it copies. The graphics chip may lose its work (Renderer::Repair).
-    struct Move {
-        uint64_t source = 0, target = 0, bytes = 0;
-    };
-    bool Moves(const ShaderStage &stage, uint64_t groups, Move *move) const;
+    // `numbers`: where it reads what to move.
+    bool Moves(const ShaderStage &stage, uint64_t groups, MemoryMove *move, uint64_t *numbers) const;
     // The game puts tiles into large pictures with two programs. Which part of the picture that the stage
     // writes it changes, in texels; false: it may be any.
     struct Area {
