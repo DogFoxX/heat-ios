@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cerrno>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -368,6 +369,11 @@ std::shared_ptr<OpenFile> Files::Of(int32_t file) {
     return descriptor ? descriptor->file : nullptr;
 }
 
+std::string Files::PathOf(int32_t file) {
+    const auto descriptor = state_->Of(file);
+    return descriptor ? descriptor->path : "";
+}
+
 int32_t Files::Status(const char *path, FileStatus *status) {
     std::string rest;
     const std::string clean = Clean(path);
@@ -601,6 +607,7 @@ class BackgroundReads {
         for (int32_t i = 0; i < count; i++) {
             if (auto *result = guest::At<ReadResult>(requests[i].result)) result->state = kSubmitted;
             waiting_.emplace_back(id, requests[i]);
+            latest_[asked_++ % kLatest] = {id, requests[i], host::Now()};
         }
         if (!count) states_[id].state = kDone;
         wake_.notify_all();
@@ -621,9 +628,57 @@ class BackgroundReads {
         wake_.wait(hold, [&] { return !busy_; });
         states_.clear();
         next_ = 0;
+        asked_ = finished_ = incomplete_ = 0;
+    }
+
+    void Tell(const std::function<void(const std::string &)> &tell) {
+        std::vector<std::string> lines;
+        {
+            std::lock_guard hold(lock_);
+            size_t kept = 0;
+            for (const auto &[id, state] : states_) kept += state.state == kDone;
+            char text[200];
+            snprintf(text, sizeof text, "files: %llu reads asked for, %llu done, %llu of them not whole; %zu run, %zu wait; %zu done that the game did not take yet",
+                     (unsigned long long)asked_, (unsigned long long)finished_, (unsigned long long)incomplete_, running_.size(), waiting_.size(), kept);
+            lines.push_back(text);
+            for (const Asked &each : running_) lines.push_back("  runs: " + Text(each));
+            for (size_t i = 0; i < std::min<size_t>(waiting_.size(), 8); i++) lines.push_back("  waits: " + Text({waiting_[i].first, waiting_[i].second, 0}));
+            for (uint64_t i = asked_ - std::min(asked_, kLatest); i < asked_; i++) lines.push_back("  asked for: " + Text(latest_[i % kLatest]));
+        }
+        for (const std::string &line : lines) tell(line);
+    }
+    uint64_t Last() {
+        std::lock_guard hold(lock_);
+        return asked_ ? latest_[(asked_ - 1) % kLatest].at : 0;
     }
 
   private:
+    struct Asked {
+        int32_t id = 0;
+        ReadRequest request{};
+        uint64_t at = 0;
+    };
+    static std::string Text(const Asked &asked) {
+        char text[120];
+        snprintf(text, sizeof text, "%d, %lld bytes at %lld", asked.id, (long long)asked.request.bytes, (long long)asked.request.offset);
+        std::string line = text;
+        if (asked.at) snprintf(text, sizeof text, ", %.3f s ago", double(host::Now() - asked.at) / 1e9), line += text;
+        const std::string path = Files::Get().PathOf(asked.request.file);
+        return line + " of " + (path.empty() ? "a closed file " + std::to_string(asked.request.file) : path);
+    }
+    // The game often asks for more than the rest of a file.
+    static bool AtEnd(const ReadRequest &request, int64_t done) {
+        const auto file = Files::Get().Of(request.file);
+        return file && done >= 0 && uint64_t(request.offset + done) >= file->Status().bytes;
+    }
+    static void Incomplete(const ReadRequest &request, int64_t done) {
+        static std::atomic<int> lines{0};
+        if (lines++ < 30)
+            HeatLog("files", "a read of %lld bytes at %lld of \"%s\" gives %lld", (long long)request.bytes, (long long)request.offset,
+                    Files::Get().PathOf(request.file).c_str(), (long long)done);
+    }
+
+    static constexpr uint64_t kLatest = 24;
     struct State_ {
         int32_t state, left;
     };
@@ -635,13 +690,18 @@ class BackgroundReads {
             waiting_.pop_front();
             if (const auto found = states_.find(id); found != states_.end()) found->second.state = kRunning;
             busy_++;
+            running_.push_back({id, request, host::Now()});
             hold.unlock();
             int64_t done = ReadAt(request.file, guest::At(request.to), uint64_t(request.bytes), request.offset);
             if (auto *result = guest::At<ReadResult>(request.result)) {
                 result->value = SceResult(done);
                 std::atomic_ref(result->state).store(kDone, std::memory_order_release);
             }
+            const bool whole = done == request.bytes || AtEnd(request, done);
+            if (!whole) Incomplete(request, done);
             hold.lock();
+            finished_++, incomplete_ += !whole;
+            running_.erase(std::find_if(running_.begin(), running_.end(), [&, one = id](const Asked &each) { return each.id == one && each.request.to == request.to; }));
             const auto found = states_.find(id);
             if (found != states_.end() && !--found->second.left) found->second.state = kDone;
             if (!--busy_) wake_.notify_all();
@@ -653,9 +713,16 @@ class BackgroundReads {
     std::deque<std::pair<int32_t, ReadRequest>> waiting_;
     std::map<int32_t, State_> states_;
     int32_t next_ = 0, threads_ = 0, busy_ = 0;
+    // For reports.
+    std::vector<Asked> running_;
+    Asked latest_[kLatest]; // by number, in turn
+    uint64_t asked_ = 0, finished_ = 0, incomplete_ = 0;
 };
 
 } // namespace
+
+void kernel::TellReads(const std::function<void(const std::string &line)> &tell) { BackgroundReads::Get().Tell(tell); }
+uint64_t kernel::LastRead() { return BackgroundReads::Get().Last(); }
 
 void Files::Reset() {
     BackgroundReads::Get().Reset();

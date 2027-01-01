@@ -43,6 +43,7 @@ void Memory::Reset() {
     areas_.clear(), blocks_.clear();
     host::DropPhysical(0, direct_bytes_);
     flexible_used_ = 0;
+    refused_ = 0;
     generation_++;
 }
 
@@ -360,20 +361,31 @@ static_assert(sizeof(BatchEntry) == 32);
 
 } // namespace
 
+// Notes what the game does not get.
+static int32_t Given(int32_t error, const char *what, uint64_t address, uint64_t bytes) {
+    if (error && Memory::Get().Refuse() <= 30)
+        HeatLog("memory", "%s of %llu KiB at %#llx refused: error %d", what, (unsigned long long)bytes >> 10, (unsigned long long)address, error);
+    return error;
+}
+
 PS4(uint64_t, sceKernelGetDirectMemorySize) { return Memory::Get().direct_bytes(); }
 
 PS4(int32_t, sceKernelAllocateDirectMemory, int64_t from, int64_t to, uint64_t bytes, uint64_t alignment, int32_t type, int64_t *physical) {
-    return Sce(Memory::Get().Allocate(from, to, bytes, alignment, type, physical));
+    return Sce(Given(Memory::Get().Allocate(from, to, bytes, alignment, type, physical), "direct memory", uint64_t(from), bytes));
 }
 
 PS4(int32_t, sceKernelReleaseDirectMemory, int64_t physical, uint64_t bytes) { return Sce(Memory::Get().Release(physical, bytes, false)); }
 
 PS4(int32_t, sceKernelMapDirectMemory, uint64_t *address, uint64_t bytes, int32_t protection, int32_t flags, int64_t physical, uint64_t alignment) {
-    return address ? Sce(Memory::Get().MapDirect(address, bytes, protection, flags, physical, alignment)) : Sce(kernel::kInvalid);
+    if (!address) return Sce(kernel::kInvalid);
+    const uint64_t wanted = *address;
+    return Sce(Given(Memory::Get().MapDirect(address, bytes, protection, flags, physical, alignment), "a view of direct memory", wanted, bytes));
 }
 
 PS4(int32_t, sceKernelMapNamedFlexibleMemory, uint64_t *address, uint64_t bytes, int32_t protection, int32_t flags, const char *name) {
-    return address ? Sce(Memory::Get().MapFlexible(address, bytes, protection, flags, name)) : Sce(kernel::kInvalid);
+    if (!address) return Sce(kernel::kInvalid);
+    const uint64_t wanted = *address;
+    return Sce(Given(Memory::Get().MapFlexible(address, bytes, protection, flags, name), "flexible memory", wanted, bytes));
 }
 
 PS4(int32_t, sceKernelReleaseFlexibleMemory, uint64_t address, uint64_t bytes) { return Sce(Memory::Get().Unmap(address, bytes)); }
@@ -450,6 +462,7 @@ PS4(int32_t, sceKernelBatchMap2, BatchEntry *entries, int32_t count, int32_t *do
         case 4: error = memory.SetType(e.start, e.length, e.type, e.protection); break;
         default: error = kernel::kInvalid;
         }
+        if (error) Given(error, "an entry of several", e.start, e.length);
         finished += !error;
     }
     if (done) *done = finished;

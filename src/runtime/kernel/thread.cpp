@@ -94,11 +94,21 @@ Thread *Thread::Of(uint64_t handle) {
     return found == threads.end() ? nullptr : found->second;
 }
 
-std::vector<Thread *> Thread::All() {
+std::vector<ThreadReport> Thread::Reports() {
     std::lock_guard hold(lock);
-    std::vector<Thread *> all;
-    for (const auto &[handle, thread] : threads) all.push_back(thread);
+    std::vector<ThreadReport> all;
+    for (const auto &[handle, t] : threads)
+        all.push_back({t, t->host_, t->id, t->waited, t->name, t->state_ != 0, t->waits, t->waits_for, t->tell, t->detail, t->since, t->ctx.rbp, t->ctx.rsp});
     return all;
+}
+
+Waiting::Waiting(const char *what, const void *object, Teller tell, uint64_t detail) : thread_(Thread::Current()) {
+    if (!thread_) return;
+    thread_->tell = nullptr; // never one with the object of another
+    thread_->waits_for = object, thread_->tell = tell, thread_->detail = detail;
+    thread_->since = host::Now();
+    thread_->waited.fetch_add(1, std::memory_order_relaxed);
+    thread_->waits = what;
 }
 
 bool Thread::Build(uint64_t stack, uint64_t stack_bytes) {
@@ -139,6 +149,7 @@ Thread *Thread::Adopt(const char *name, uint64_t stack_bytes) {
         threads[thread->handle()] = current = thread;
     }
     host::BecomeStoppable();
+    thread->host_ = host::ThisOne();
     return thread;
 }
 
@@ -172,6 +183,7 @@ int32_t Thread::Start(uint64_t *handle, const ThreadAttributes &attributes, uint
 void Thread::Run(void *self) {
     auto *thread = current = static_cast<Thread *>(self);
     host::BecomeStoppable();
+    thread->host_ = host::ThisOne();
     thread->ctx.rdi = thread->argument_;
     EnterGuest(&thread->ctx, thread->function_);
     thread->Exit(thread->ctx.rax);
@@ -221,7 +233,7 @@ int32_t Thread::Join(uint64_t handle, uint64_t *result) {
     if (!thread) return kNoProcess;
     if (thread == current) return kDeadlock;
     if (thread->attributes.detached) return kInvalid;
-    Waiting waiting("join");
+    Waiting waiting("join", thread, [](const void *object, char *, size_t, const void **owner) { *owner = object; });
     while (!thread->state_) host::Wait(&thread->state_, 0);
     if (result) *result = thread->result_;
     thread->Remove();
@@ -294,7 +306,10 @@ PS4(void, scePthreadYield) { host::Yield(); }
 PS4(int32_t, scePthreadRename, uint64_t handle, const char *name) {
     Thread *thread = Thread::Of(handle);
     if (!thread) return Sce(kNoProcess);
-    thread->name = name ? name : "";
+    {
+        std::lock_guard hold(lock);
+        thread->name = name ? name : "";
+    }
     if (thread == Thread::Current()) host::NameThread(thread->name.c_str());
     return 0;
 }

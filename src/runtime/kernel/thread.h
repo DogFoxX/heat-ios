@@ -25,6 +25,23 @@ struct ThreadAttributes {
     static constexpr uint64_t kDefaultGuard = 0x4000;
 };
 
+// Says for a report what an object is that a thread waits for, and which Thread holds it. The object may be gone
+// by then, so it is only looked at with host::Look().
+using Teller = void (*)(const void *object, char *text, size_t room, const void **owner);
+
+// A thread as it was at one moment.
+struct ThreadReport {
+    const void *thread, *host; // only to compare, and for host::See()
+    uint32_t id, waited;       // how often so far
+    std::string name;
+    bool over;
+    const char *waits; // null: it does not
+    const void *object;
+    Teller tell;
+    uint64_t detail, since;
+    uint64_t rbp, rsp; // at the last call of ours
+};
+
 class Thread {
   public:
     static Thread *Current();
@@ -40,7 +57,7 @@ class Thread {
     static int32_t Join(uint64_t handle, uint64_t *result);
     static int32_t Detach(uint64_t handle);
 
-    static std::vector<Thread *> All(); // for reports; may be gone soon
+    static std::vector<ThreadReport> Reports(); // of all
 
     uint64_t handle() const { return ctx.fs_base; }
 
@@ -51,7 +68,12 @@ class Thread {
     uint32_t read_locks = 0; // rwlocks held for reading
     uint64_t values[kKeys] = {};
     uint32_t value_generations[kKeys] = {};
-    std::atomic<const char *> waits{nullptr}; // for reports: the function it waits in
+    // For reports: what it waits in, for which object, with which wish, and since when; how often it waited.
+    std::atomic<const char *> waits{nullptr};
+    std::atomic<const void *> waits_for{nullptr};
+    std::atomic<Teller> tell{nullptr};
+    std::atomic<uint64_t> detail{0}, since{0};
+    std::atomic<uint32_t> waited{0};
 
   private:
     bool Build(uint64_t stack, uint64_t stack_bytes);
@@ -62,14 +84,13 @@ class Thread {
     uint64_t block_ = 0, block_bytes_ = 0;
     bool own_stack_ = false;
     std::atomic<uint32_t> state_{0}; // 0 runs, 1 over
+    std::atomic<const void *> host_{nullptr}; // host::ThisOne()
 };
 
 // Says in reports what the thread waits in, while it lives.
 class Waiting {
   public:
-    explicit Waiting(const char *what) : thread_(Thread::Current()) {
-        if (thread_) thread_->waits = what;
-    }
+    explicit Waiting(const char *what, const void *object = nullptr, Teller tell = nullptr, uint64_t detail = 0);
     ~Waiting() {
         if (thread_) thread_->waits = nullptr;
     }

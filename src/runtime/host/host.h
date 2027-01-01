@@ -16,6 +16,9 @@ bool Wait(const void *word, uint32_t expected, uint64_t nanoseconds = kForever);
 void WakeOne(const void *word);
 void WakeAll(const void *word);
 
+// Copies memory that may be gone by now; false if it is.
+bool Look(const void *from, void *to, size_t bytes);
+
 // --- Time ---------------------------------------------------------------------------------------
 
 uint64_t Now();      // nanoseconds, never goes back

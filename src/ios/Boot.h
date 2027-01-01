@@ -31,6 +31,8 @@ FOUNDATION_EXPORT const char *HeatCodePlace(uintptr_t code);
 
 // Starts the game. The log must be open. On the main thread.
 FOUNDATION_EXPORT void HeatBoot(HeatBootScreen *screen);
+// Writes into the log what the game is at: for loading that never ends. Any time, any thread.
+FOUNDATION_EXPORT void HeatReportGame(NSString *why);
 // Ends the game, also one that is still starting, and gives its memory back; then `done` is called, and it can be
 // started again. The screen hears nothing more. NO: a thread of the game did not end, and the app must be closed. Main thread.
 FOUNDATION_EXPORT void HeatEndGame(void (^done)(BOOL ended));

@@ -50,6 +50,8 @@ class Memory {
     uint64_t direct_bytes() const { return direct_bytes_; }
     uint64_t AvailableDirect();
     uint64_t AvailableFlexible();
+    uint32_t Refuse() { return ++refused_; } // counts what the game asked for and did not get
+    uint32_t refused() const { return refused_; }
 
     // Addresses. *address is where to put it (0: anywhere) and then where it is.
     int32_t MapDirect(uint64_t *address, uint64_t bytes, int32_t protection, int32_t flags, int64_t physical, uint64_t alignment);
@@ -97,6 +99,7 @@ class Memory {
     uint64_t direct_bytes_ = 0, flexible_bytes_ = 0, flexible_used_ = 0;
     std::function<void(uint64_t, uint64_t, bool)> told_;
     std::atomic<uint64_t> generation_{1};
+    std::atomic<uint32_t> refused_{0};
 };
 
 } // namespace kernel

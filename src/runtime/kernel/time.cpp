@@ -33,7 +33,7 @@ uint64_t first_ticks = host::Ticks(), first_now = host::Now(), first_wall = host
 const core::Reset reset([] { first_ticks = host::Ticks(), first_now = host::Now(), first_wall = host::WallTime(); });
 
 int32_t SleepFor(uint64_t nanoseconds) {
-    Waiting waiting("sleep");
+    Waiting waiting("sleep", nullptr, nullptr, nanoseconds);
     host::Sleep(nanoseconds);
     return kOk;
 }

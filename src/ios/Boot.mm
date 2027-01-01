@@ -21,6 +21,7 @@
 #include "../runtime/kernel/game.h"
 #include "../runtime/kernel/memory.h"
 #include "../runtime/kernel/process.h"
+#include "../runtime/kernel/report.h"
 #include "../runtime/system/system.h"
 #include "../runtime/video/screen.h"
 #import <AVFoundation/AVFoundation.h>
@@ -114,6 +115,7 @@ static void Watch(void) {
     }
     ticks++;
     if (!HeatLogIsDebug() || ticks % 4) return;
+    kernel::ReportIfQuiet();
     const double all = ProcessorSeconds();
     HeatLogDebug("perf", "%.0f s: %.1f fps, CPU %.0f %%, memory used %u MiB, left %u MiB, peak %u MiB, frames %llu, thermal %ld",
                  session->seconds, (session->frames - frames) / (now - last), (all - processor) / (now - last) * 100, session->used,
@@ -141,8 +143,18 @@ static void StartWatching(void) {
 
 static void StopWatching(void) {
     dispatch_source_cancel(watch);
-    dispatch_sync(WatchQueue(), ^{}); // the last look is over
-    watch = nil;
+    dispatch_sync(WatchQueue(), ^{ watch = nil; }); // the last look is over, and no report comes any more
+}
+
+// On the queue that is stopped before the game ends: until then its threads and memory are there.
+void HeatReportGame(NSString *why) {
+    dispatch_async(WatchQueue(), ^{
+        static CFAbsoluteTime last;
+        const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (!watch || now - last < 5) return;
+        last = now;
+        kernel::Report(why.UTF8String);
+    });
 }
 
 #pragma mark - The console

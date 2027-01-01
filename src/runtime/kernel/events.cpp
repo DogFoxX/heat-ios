@@ -58,7 +58,7 @@ int32_t WaitFor(int32_t number, Event *out, int32_t most, int32_t *count, const 
     const auto queue = Of(number);
     if (!queue) return kBadFile;
     const uint64_t until = microseconds ? host::Now() + uint64_t(*microseconds) * 1000 : host::kForever;
-    Waiting waiting("event queue");
+    Waiting waiting("event queue", nullptr, nullptr, uint64_t(number));
     for (;;) {
         int32_t found = 0;
         uint64_t wake = until;

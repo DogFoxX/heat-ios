@@ -2,6 +2,7 @@
 
 #include "host.h"
 
+#include <algorithm>
 #include <atomic>
 #include <vector>
 
@@ -11,6 +12,7 @@ namespace {
 struct Stoppable {
     void *thread;
     std::atomic<const void *> waits{nullptr};
+    std::atomic<uint32_t> expected{0};
 };
 
 std::mutex lock;
@@ -47,8 +49,9 @@ void StopHere() {
     if (Stops()) ExitThread();
 }
 
-void BeginWait(const void *word) {
+void BeginWait(const void *word, uint32_t expected) {
     if (!mine) return;
+    mine->expected = expected;
     mine->waits = word; // before it looks: StopThreads() says it first and then wakes all that wait
     StopHere();
 }
@@ -64,6 +67,17 @@ void ForgetThread() {
     const std::lock_guard hold(lock);
     std::erase(all, mine);
     delete std::exchange(mine, nullptr);
+}
+
+const void *ThisOne() { return mine; }
+
+bool See(const void *one, Seen *seen) {
+    const std::lock_guard hold(lock);
+    const auto found = std::find(all.begin(), all.end(), one);
+    if (found == all.end()) return false;
+    seen->word = (*found)->waits, seen->expected = (*found)->expected;
+    if ((*found)->thread) ThreadState((*found)->thread, seen);
+    return true;
 }
 
 bool StopThreads(uint64_t nanoseconds) {

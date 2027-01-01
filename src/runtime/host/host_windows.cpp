@@ -27,7 +27,7 @@ namespace host {
 
 bool Wait(const void *word, uint32_t expected, uint64_t nanoseconds) {
     const DWORD milliseconds = nanoseconds == kForever ? INFINITE : DWORD(std::min<uint64_t>((nanoseconds + 999999) / 1000000, INFINITE - 1));
-    BeginWait(word);
+    BeginWait(word, expected);
     const bool in_time = WaitOnAddress(const_cast<void *>(word), &expected, 4, milliseconds) || GetLastError() != ERROR_TIMEOUT;
     EndWait();
     return in_time;
@@ -35,6 +35,11 @@ bool Wait(const void *word, uint32_t expected, uint64_t nanoseconds) {
 
 void WakeOne(const void *word) { WakeByAddressSingle(const_cast<void *>(word)); }
 void WakeAll(const void *word) { WakeByAddressAll(const_cast<void *>(word)); }
+
+bool Look(const void *from, void *to, size_t bytes) {
+    SIZE_T copied = 0;
+    return ReadProcessMemory(GetCurrentProcess(), from, to, bytes, &copied) && copied == bytes;
+}
 
 // --- Time ---------------------------------------------------------------------------------------
 
@@ -134,7 +139,13 @@ void ExitThread() {
     ::ExitThread(0);
 }
 
-void *ThisThread() { return OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, GetCurrentThreadId()); }
+void *ThisThread() { return OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentThreadId()); }
+void ThreadState(void *thread, Seen *seen) {
+    FILETIME made, gone, kernel, user;
+    if (!GetThreadTimes(thread, &made, &gone, &kernel, &user)) return;
+    const auto units = [](const FILETIME &t) { return uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime; };
+    seen->worked = (units(kernel) + units(user)) * 100;
+}
 void Interrupt(void *thread) {
     if (SuspendThread(thread) == DWORD(-1)) return;
     CONTEXT context = {};

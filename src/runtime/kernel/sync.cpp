@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <cstdio>
 #include <condition_variable>
 #include <mutex>
 
@@ -72,7 +73,7 @@ struct Mutex {
             __builtin_ia32_pause();
 #endif
         }
-        Waiting waiting("mutex");
+        Waiting waiting("mutex", this, Tell);
         while (state.exchange(2, std::memory_order_acquire)) {
             const uint64_t left = Left(until);
             if (!left) return kTimedOut;
@@ -101,6 +102,10 @@ struct Mutex {
     void Return(uint32_t times) {
         Lock();
         again = times;
+    }
+
+    static void Tell(const void *object, char *, size_t, const void **owner) {
+        host::Look(&static_cast<const Mutex *>(object)->owner, owner, sizeof *owner);
     }
 
     const Kind kind;
@@ -140,7 +145,7 @@ struct Condition {
 
     int32_t Wait(Mutex *mutex, uint64_t until) {
         if (mutex->owner != Thread::Current()) return kPerm;
-        Waiting waiting("condition");
+        Waiting waiting("condition", this, Tell);
         waiters++;
         const uint32_t before = signals;
         const uint32_t times = mutex->Leave();
@@ -159,6 +164,13 @@ struct Condition {
     }
 
   private:
+    static void Tell(const void *object, char *text, size_t room, const void **) {
+        uint32_t now[2] = {};
+        const auto *condition = static_cast<const Condition *>(object);
+        host::Look(&condition->signals, &now[0], 4), host::Look(&condition->waiters, &now[1], 4);
+        snprintf(text, room, "%p (%u signals, %u wait)", object, now[0], now[1]);
+    }
+
     Word signals{0}, waiters{0};
 };
 
@@ -193,7 +205,7 @@ struct ReadWrite {
                 if (state.compare_exchange_weak(now, now + 1, std::memory_order_acquire)) break;
                 continue;
             }
-            Waiting waiting("rwlock, to read");
+            Waiting waiting("rwlock, to read", this, Tell);
             if (now & kWriter) host::Wait(&state, now);
             else host::Wait(&state, now, 1000000); // writers changes without state
             now = state;
@@ -206,7 +218,7 @@ struct ReadWrite {
         if (writer.load(std::memory_order_relaxed) == me) return kDeadlock;
         uint32_t free = 0;
         if (!state.compare_exchange_strong(free, kWriter, std::memory_order_acquire)) {
-            Waiting waiting("rwlock, to write");
+            Waiting waiting("rwlock, to write", this, Tell);
             writers++;
             for (;;) {
                 uint32_t now = 0;
@@ -234,6 +246,14 @@ struct ReadWrite {
     }
 
   private:
+    static void Tell(const void *object, char *text, size_t room, const void **owner) {
+        uint32_t now[2] = {};
+        const auto *lock = static_cast<const ReadWrite *>(object);
+        host::Look(&lock->state, &now[0], 4), host::Look(&lock->writers, &now[1], 4);
+        host::Look(&lock->writer, owner, sizeof *owner);
+        snprintf(text, room, "%p (state %#x, %u wait to write)", object, now[0], now[1]);
+    }
+
     Word state{0}; // readers, or kWriter
     Word writers{0};
     std::atomic<Thread *> writer{nullptr};
@@ -250,6 +270,17 @@ int32_t With(ReadWritePlace place, int32_t (ReadWrite::*action)()) {
 // --- Semaphore ----------------------------------------------------------------------------------
 
 struct Semaphore {
+    static void Tell(const void *object, char *text, size_t room, const void **) {
+        const auto *semaphore = static_cast<const Semaphore *>(object);
+        char name[sizeof Semaphore::name] = {};
+        int32_t count = 0;
+        uint32_t waiting = 0;
+        host::Look(semaphore->name, name, sizeof name - 1);
+        host::Look(&semaphore->count, &count, 4), host::Look(&semaphore->waiting, &waiting, 4);
+        snprintf(text, room, "%p \"%s\" (%d there, %u wait)", object, name, count, waiting);
+    }
+
+    char name[32] = {};
     std::mutex lock;
     int32_t count, most;
     uint32_t waiting = 0;
@@ -264,7 +295,7 @@ int32_t WaitSemaphore(Semaphore *semaphore, int32_t need, uint32_t *microseconds
     int32_t error = kOk;
     std::unique_lock hold(semaphore->lock);
     if (semaphore->count < need) {
-        Waiting waiting("semaphore");
+        Waiting waiting("semaphore", semaphore, Semaphore::Tell, uint64_t(need));
         semaphore->waiting++;
         while (semaphore->count < need && !semaphore->gone) {
             const uint64_t left = Left(until);
@@ -288,6 +319,17 @@ int32_t WaitSemaphore(Semaphore *semaphore, int32_t need, uint32_t *microseconds
 // --- Event flag ---------------------------------------------------------------------------------
 
 struct EventFlag {
+    static void Tell(const void *object, char *text, size_t room, const void **) {
+        const auto *flag = static_cast<const EventFlag *>(object);
+        char name[sizeof EventFlag::name] = {};
+        uint64_t bits = 0;
+        uint32_t waiting = 0;
+        host::Look(flag->name, name, sizeof name - 1);
+        host::Look(&flag->bits, &bits, 8), host::Look(&flag->waiting, &waiting, 4);
+        snprintf(text, room, "%p \"%s\" (%#llx set, %u wait)", object, name, (unsigned long long)bits, waiting);
+    }
+
+    char name[32] = {};
     std::mutex lock;
     uint64_t bits;
     uint32_t waiting = 0;
@@ -304,7 +346,7 @@ int32_t WaitFlag(EventFlag *flag, uint64_t pattern, uint32_t mode, uint64_t *see
     int32_t error = kOk;
     std::unique_lock hold(flag->lock);
     if (!met()) {
-        Waiting waiting("event flag");
+        Waiting waiting("event flag", flag, EventFlag::Tell, pattern);
         flag->waiting++;
         while (!met() && !flag->gone) {
             const uint64_t left = Left(until);
@@ -446,6 +488,7 @@ PS4(int32_t, sceKernelCreateSema, Semaphore **place, const char *name, uint32_t,
     if (!place || !name || first < 0 || most < 1 || first > most || option) return Sce(kInvalid);
     auto *semaphore = new Semaphore;
     semaphore->count = first, semaphore->most = most;
+    snprintf(semaphore->name, sizeof semaphore->name, "%s", name);
     *place = semaphore;
     return 0;
 }
@@ -487,6 +530,7 @@ PS4(int32_t, sceKernelCreateEventFlag, EventFlag **place, const char *name, uint
     if (!place || !name || option) return Sce(kInvalid);
     auto *flag = new EventFlag;
     flag->bits = bits;
+    snprintf(flag->name, sizeof flag->name, "%s", name);
     *place = flag;
     return 0;
 }

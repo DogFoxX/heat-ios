@@ -35,7 +35,7 @@ bool Wait(const void *word, uint32_t expected, uint64_t nanoseconds) {
     void *at = const_cast<void *>(word);
     if (!nanoseconds) return false;
     bool in_time = true;
-    BeginWait(word);
+    BeginWait(word, expected);
     if (nanoseconds == kForever) os_sync_wait_on_address(at, expected, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
     else
         in_time = os_sync_wait_on_address_with_timeout(at, expected, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, nanoseconds) >= 0 ||
@@ -46,6 +46,11 @@ bool Wait(const void *word, uint32_t expected, uint64_t nanoseconds) {
 
 void WakeOne(const void *word) { os_sync_wake_by_address_any(const_cast<void *>(word), 4, OS_SYNC_WAKE_BY_ADDRESS_NONE); }
 void WakeAll(const void *word) { os_sync_wake_by_address_all(const_cast<void *>(word), 4, OS_SYNC_WAKE_BY_ADDRESS_NONE); }
+
+bool Look(const void *from, void *to, size_t bytes) {
+    vm_size_t copied = 0;
+    return vm_read_overwrite(mach_task_self(), vm_address_t(from), bytes, vm_address_t(to), &copied) == KERN_SUCCESS && copied == bytes;
+}
 
 // --- Time ---------------------------------------------------------------------------------------
 
@@ -133,6 +138,15 @@ void Yield() { sched_yield(); }
 void ExitThread() {
     ForgetThread();
     pthread_exit(nullptr);
+}
+
+void ThreadState(void *thread, Seen *seen) {
+    thread_basic_info info = {};
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(pthread_mach_thread_np(static_cast<pthread_t>(thread)), THREAD_BASIC_INFO, thread_info_t(&info), &count) != KERN_SUCCESS) return;
+    const auto nanoseconds = [](time_value_t time) { return uint64_t(time.seconds) * 1000000000 + uint64_t(time.microseconds) * 1000; };
+    seen->worked = nanoseconds(info.user_time) + nanoseconds(info.system_time);
+    seen->asleep = info.run_state != TH_STATE_RUNNING;
 }
 
 void *ThisThread() {

@@ -1,4 +1,5 @@
 #import "GameMenu.h"
+#import "Boot.h"
 #import "Overlay.h"
 #import "Rows.h"
 #import "Store.h"
@@ -116,6 +117,7 @@ static NSUInteger OverlayNow(void) {
 - (void)open {
     UIView *host = _host;
     if (!host || _panel) return;
+    HeatReportGame(@"the in-game menu opens");
     _page = nil;
     _outside = [[UIView alloc] initWithFrame:host.bounds];
     _outside.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

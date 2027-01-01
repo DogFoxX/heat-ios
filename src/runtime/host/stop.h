@@ -32,15 +32,27 @@ template <class Done> void WaitUntil(std::condition_variable &changed, std::uniq
     }
 }
 
+// --- For reports --------------------------------------------------------------------------------
+
+const void *ThisOne(); // the calling thread, for See(); null: none of these
+struct Seen {
+    const void *word = nullptr; // it sleeps while this is `expected`
+    uint32_t expected = 0;
+    bool asleep = false;        // iOS only
+    uint64_t worked = 0;        // nanoseconds on a processor
+};
+bool See(const void *one, Seen *seen); // false: it has ended
+
 // --- Between stop.cpp and the system's own part -------------------------------------------------
 
-void BeginWait(const void *word); // Wait() and Sleep(): what the thread waits on, or null
+void BeginWait(const void *word, uint32_t expected); // Wait(): what the thread sleeps on, and while it is what
 void EndWait();
 void ForgetThread();              // the calling one ends
 bool Stops();                     // the calling thread is to end
 void *ThisThread();               // for Interrupt(), until the thread has ended
 void Interrupt(void *thread);     // if it runs the game's code, it ends
 bool InGameCode(uint64_t code);
+void ThreadState(void *thread, Seen *seen); // `asleep` and `worked`
 void (*LeaveGameCode())();
 
 } // namespace host

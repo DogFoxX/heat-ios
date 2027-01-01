@@ -452,7 +452,11 @@ PS4(int32_t, sceSaveDataSetSaveDataMemory2, const MemoryAccess *access) {
             if (pieces[i].offset < 0 || uint64_t(pieces[i].offset) + pieces[i].bytes > data.size()) return kParameter;
             memcpy(data.data() + pieces[i].offset, guest::At(pieces[i].data), pieces[i].bytes);
         }
-        if (!WriteAll(MemoryFolder(access->b) / "memory.dat", data.data(), data.size())) return kInternal;
+        const uint64_t start = host::Now();
+        const bool written = WriteAll(MemoryFolder(access->b) / "memory.dat", data.data(), data.size());
+        const double took = double(host::Now() - start) / 1e6;
+        if (!written) return HeatLog("saves", "save %u can't be written, after %.0f ms", access->b, took), kInternal;
+        HeatLogDebug("saves", "save %u is written, in %.0f ms", access->b, took);
     }
     if (access->texts) WriteTexts(MemoryFolder(access->b), *guest::At<Texts>(access->texts));
     return 0;

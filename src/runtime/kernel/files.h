@@ -63,6 +63,7 @@ class Files {
     int32_t Open(const char *path, int32_t flags);
     int32_t Close(int32_t file);
     std::shared_ptr<OpenFile> Of(int32_t file);
+    std::string PathOf(int32_t file); // "" if it is closed
 
     int32_t Status(const char *path, FileStatus *status);
     int32_t MakeFolder(const char *path);
@@ -82,5 +83,9 @@ class Files {
     Files();
     std::unique_ptr<State> state_;
 };
+
+// What the game reads in the background, for reports: counts, what is not done yet, and the last ones it asked for.
+void TellReads(const std::function<void(const std::string &line)> &tell);
+uint64_t LastRead(); // host::Now() when it last asked for one; 0: never
 
 } // namespace kernel
