@@ -842,8 +842,8 @@ again:
     else Draw(call, raster.primitive, key, first_vertex);
 
     // Once per pass is enough: whoever reads it ends the pass.
-    const auto wrote = [&](Picture *p, uint32_t slice, uint32_t bit) {
-        if (!(pass_written_ >> bit & 1)) textures_.Wrote(*p, 0, slice);
+    const auto wrote = [&](Picture *p, uint32_t slice, uint32_t bit, bool stencil = false) {
+        if (!(pass_written_ >> bit & 1)) textures_.Wrote(*p, 0, slice, nullptr, stencil);
         pass_written_ |= 1 << bit;
     };
     for (uint32_t i = 0; i < 8; i++) {
@@ -852,7 +852,8 @@ again:
         const ColorTarget &t = targets.color[i];
         if (t.tiles && t.tiles_bytes) tiles_.Drawn(t.tiles, t.tiles_bytes);
     }
-    if (to.depth && (test.write || WritesStencil(test))) wrote(to.depth, to.depth_slice, 8);
+    if (to.depth && test.write) wrote(to.depth, to.depth_slice, 8);
+    else if (to.depth && WritesStencil(test)) wrote(to.depth, to.depth_slice, pass_written_ >> 8 & 1 ? 8 : 9, true);
     for (size_t s = 0; s < stages_.size() && s < std::size(bindings_); s++)
         for (const Texture &t : bindings_[s])
             for (uint32_t layer = 0; t.written && t.picture && layer < t.layers; layer++)

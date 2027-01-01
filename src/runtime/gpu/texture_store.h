@@ -90,6 +90,7 @@ struct Picture {
     } look;
     id<MTLTexture> copy;        // for programs that read what they draw to
     uint64_t copy_number = 0;
+    uint64_t copy_depth_number = 0; // the same of its depth, which stays when only the stencil changes
     // Its values as depth, see AsDepth().
     id<MTLTexture> as_depth, as_depth_view;
     uint64_t as_depth_number = 0;
@@ -124,13 +125,13 @@ class TextureStore {
     // the game sets where there is no shadow. Null if the format has no such texture.
     id<MTLTexture> AsDepth(Picture &picture, const gcn::ImageDescriptor &description, MTLTextureType type);
     id<MTLTexture> TargetView(Picture &picture, MTLPixelFormat format);
-    // A copy of a target that the open pass draws to.
-    id<MTLTexture> Copy(Picture &picture);
+    // A copy of a target that the open pass draws to. `stencil`: whether that is what will be read of it.
+    id<MTLTexture> Copy(Picture &picture, bool stencil);
     // A black one, for programs that read what the game has not set.
     id<MTLTexture> Empty(MTLTextureType type, bool integer, bool depth, bool written);
 
-    // By the open encoder. `area`: it changed nothing else.
-    void Wrote(Picture &picture, uint32_t level, uint32_t layer, const ShaderLibrary::Area *area = nullptr);
+    // By the open encoder. `area`: it changed nothing else. `stencil`: only that, not the depth.
+    void Wrote(Picture &picture, uint32_t level, uint32_t layer, const ShaderLibrary::Area *area = nullptr, bool stencil = false);
     // Pictures in plain rows are what the game's own code reads: where plants may grow, how bright the world is. It
     // has the chip copy them there, waits for that and looks at its memory. So what was drawn to such a picture
     // goes there too, before the game is told that the chip is done.

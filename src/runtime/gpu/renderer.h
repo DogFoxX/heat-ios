@@ -218,7 +218,7 @@ class Renderer final : public CommandSink {
     __unsafe_unretained id<MTLTexture> pass_textures_[9] = {};
     uint64_t pass_number_ = 0; // its encoder
     uint32_t pass_width_ = 0, pass_height_ = 0;
-    uint16_t pass_written_ = 0; // bit per colour target, 8: depth
+    uint16_t pass_written_ = 0; // bit per colour target, 8: depth, 9: only the stencil
     bool due_ = false;          // see Uses()
     JobOrder order_;
     bool ordered_ = false;      // Bind() tells it what it binds

@@ -13,6 +13,12 @@
 namespace gpu {
 namespace {
 
+uint64_t Newest(const Picture &p) {
+    uint64_t newest = 0;
+    for (const Picture::Part &part : p.parts) newest = std::max(newest, part.number);
+    return newest;
+}
+
 constexpr uint64_t kBudget = 1500ull << 20; // above it, what is only a copy of memory goes first
 constexpr uint64_t kAtLeast = 600ull << 20; // a frame needs about so much, even if others leave us less
 constexpr uint64_t kSayEach = 512ull << 20; // that the textures grow
@@ -960,8 +966,9 @@ Picture *TextureStore::Target(const DepthTarget &target) {
 id<MTLTexture> TextureStore::View(Picture &p, const gcn::ImageDescriptor &description, MTLTextureType type, int level, bool copied) {
     uint8_t swizzle[4];
     MTLPixelFormat format = FormatOf(description, swizzle);
+    bool stencil = false;
     if (p.depth) {
-        const bool stencil = description.base_address == p.stencil_address && p.stencil_address != p.address;
+        stencil = description.base_address == p.stencil_address && p.stencil_address != p.address;
         format = stencil ? MTLPixelFormatX32_Stencil8 : p.format;
         if (stencil && !(p.usage & MTLTextureUsagePixelFormatView)) Replace(p, p.surface, p.usage | MTLTextureUsagePixelFormatView);
     }
@@ -974,7 +981,7 @@ id<MTLTexture> TextureStore::View(Picture &p, const gcn::ImageDescriptor &descri
                                 ? 1 : std::clamp(description.last_array, layer, p.surface.layers - 1) - layer + 1;
     uint32_t packed;
     memcpy(&packed, swizzle, 4);
-    if (copied) Copy(p);
+    if (copied) Copy(p, stencil);
     if (p.volume() != (type == MTLTextureType3D)) {
         why_ = "picture with other dimensions than its program expects";
         return nil;
@@ -1010,8 +1017,7 @@ id<MTLTexture> TextureStore::AsDepth(Picture &p, const gcn::ImageDescriptor &des
                                                                        : MTLPixelFormatInvalid;
     if (p.volume() || format == MTLPixelFormatInvalid) return nil;
     const uint32_t layer = std::min(description.base_array, p.surface.layers - 1);
-    uint64_t newest = 0;
-    for (const Picture::Part &part : p.parts) newest = std::max(newest, part.number);
+    const uint64_t newest = Newest(p);
     if (!p.as_depth || p.as_depth_number != newest || p.as_depth.arrayLength != p.surface.layers) {
         FinishClears(p);
         MTLTextureDescriptor *d = [MTLTextureDescriptor new];
@@ -1076,15 +1082,14 @@ id<MTLTexture> TextureStore::TargetView(Picture &p, MTLPixelFormat format) {
 }
 
 // The copy stands in for the picture where a program reads it: same kind, all levels and layers.
-id<MTLTexture> TextureStore::Copy(Picture &p) {
-    uint64_t newest = 0;
-    for (const Picture::Part &part : p.parts) newest = std::max(newest, part.number);
-    if (p.copy && p.copy_number == newest) return p.copy;
+id<MTLTexture> TextureStore::Copy(Picture &p, bool stencil) {
+    const uint64_t newest = Newest(p);
+    if (p.copy && (p.depth && !stencil ? p.copy_depth_number : p.copy_number) == newest) return p.copy;
     FinishClears(p);
     id<MTLBlitCommandEncoder> blit = commands_.Blit(@"copies of targets in use");
     if (!p.copy) p.copy = NewTexture(p), Count(p);
     [blit copyFromTexture:p.texture toTexture:p.copy];
-    p.copy_number = newest;
+    p.copy_number = p.copy_depth_number = newest;
     copies_++;
     Use(p);
     return p.copy;
@@ -1116,9 +1121,10 @@ id<MTLTexture> TextureStore::Empty(MTLTextureType type, bool integer, bool depth
     return texture;
 }
 
-void TextureStore::Wrote(Picture &p, uint32_t level, uint32_t layer, const ShaderLibrary::Area *area) {
+void TextureStore::Wrote(Picture &p, uint32_t level, uint32_t layer, const ShaderLibrary::Area *area, bool stencil) {
     if (level >= p.surface.levels || (!p.volume() && layer >= p.surface.layers)) return;
     const bool checked = Untouched(p);
+    const bool depth_copied = stencil && p.copy && p.copy_depth_number == Newest(p);
     Happened(p.address, p.end);
     Picture::Part &part = p.part(level, layer);
     if (area) {
@@ -1126,6 +1132,7 @@ void TextureStore::Wrote(Picture &p, uint32_t level, uint32_t layer, const Shade
         p.areas.push_back({part.number, number_, area->x, area->y, area->width, area->height});
     }
     part = {number_, true};
+    if (depth_copied) p.copy_depth_number = number_;
     p.look.bytes = 0;
     if (checked) p.checked = number_;
     p.written_in = commands_.encoder();
@@ -1262,7 +1269,7 @@ void TextureStore::AddClear(Picture &p, const Picture::Clear &clear) {
         if (clear.depth) into->depth = true, into->depth_value = clear.depth_value;
         if (clear.stencil) into->stencil = true, into->stencil_value = clear.stencil_value;
     }
-    Wrote(p, clear.level, clear.layer);
+    Wrote(p, clear.level, clear.layer, nullptr, p.depth && !clear.depth);
     p.written_in = 0;
     clears_++;
 }
