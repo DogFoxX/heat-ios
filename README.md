@@ -79,27 +79,27 @@ Only one device has ever been tested with this project:
 | --- | --- | --- | --- |
 | iPhone 17 | A19 | 8 GB | 27.2.1 |
 
-The menus run at 30 fps there and the first race close to it, drawn at 960x540 with
-Texture Quality on Medium.
+The game runs at 29 to 30 fps there with the Balanced preset, drawn at 1132x636 and brought to
+1920x1080 by MetalFX (Render Scale 100%, the upscaling target on Balanced). Without the upscaling the
+graphics chip has three times as many pixels to draw.
 
 ## Known issues
 
 - The graphics chip can hang during a race. The picture freezes, for a moment or for good; quit the game
   and start it again. The cause is not known yet.
-- Parts of the screen can flicker black during a race.
+- The screen can flicker black for an instant.
 - The race can drop below 30 fps, and the phone gets warm.
-- Grass and trees can stand in the road. Players know this from the PC version as well.
 
 ## Features
 
 **Graphics**
 - Render Scale
 - MetalFX Upscaling, with upscaling targets from Native to Ultra Performance
-- Texture Quality, which also sets how much memory the game takes. What doesn't fit on your device is
-  greyed out
-- Anti-Aliasing: TAA (the game's), SMAA, FXAA or off
-- Anisotropic Filtering
-- Reflection Quality and Geometry Detail
+- Graphics Preset: Optimized, Balanced, Normal (the game's own) or Custom. Custom lets you choose each of
+  these: Texture Quality, Anti-Aliasing, Anisotropic Filtering, Reflection Quality, Level of Detail,
+  Terrain Quality, Draw Distance, Shadow Map Scale, Lighting Quality, Ambient Occlusion, Effects Detail
+  and Post Process Quality. What doesn't fit in your device's memory is greyed out
+- Motion Blur and Depth of Field
 - 30 fps, as on the console, with Match Screen Refresh Rate, Frame Buffer, Triple Buffer and Hold
   frames when late
 - An FPS counter and a performance overlay
@@ -117,7 +117,7 @@ Texture Quality on Medium.
 **Also:** the launcher can be used with a controller and shows Xbox or PlayStation icons to match it,
 and there is a log with levels.
 
-Performance presets and cheats are planned.
+Cheats are planned.
 
 ## Building your own IPA
 
