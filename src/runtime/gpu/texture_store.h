@@ -192,7 +192,7 @@ class TextureStore {
     struct LevelAndLayer {
         uint32_t level, layer;
     };
-    bool UploadOnChip(Picture &picture, const std::vector<LevelAndLayer> &parts);
+    bool UploadOnChip(Picture &picture, const std::vector<LevelAndLayer> &parts, bool pending);
     void CopyPart(Picture &from, uint32_t from_level, uint32_t from_layer, Picture &to, uint32_t level, uint32_t layer);
     // What changed in `from` since `to` was copied from it; false: that isn't known, or it is about all.
     bool FindChanges(Picture &from, uint32_t from_level, uint32_t from_layer, Picture &to, uint32_t level, uint32_t layer,

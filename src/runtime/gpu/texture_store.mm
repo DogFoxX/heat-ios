@@ -1,6 +1,7 @@
 #include "texture_store.h"
 
 #include "../core/log.h"
+#include "memory_hash.h"
 #include "metal_formats.h"
 #include "shader_stage.h"
 
@@ -25,6 +26,7 @@ constexpr uint64_t kSpareBytes = 128ull << 20, kSpareUnused = 10;
 constexpr uint64_t kSpareCopyBytes = 32ull << 20, kSpareCopyUnused = 120;
 constexpr uint64_t kSweepEach = 30;           // presents: looks for copies whose memory has something else
 constexpr size_t kMostAreas = 256;            // of one picture that are remembered
+constexpr uint64_t kReadOnChip = 64 << 10;    // what the graphics chip wrote and is at least so large, it reads itself
 constexpr uint64_t kPruneEach = 256;          // presents
 
 // Compressed formats can be seen as nothing else, except with or without sRGB: neighbours in Metal's list.
@@ -58,26 +60,18 @@ MTLPixelFormat FormatOf(const gcn::ImageDescriptor &d, uint8_t swizzle[4]) {
 }
 
 uint64_t Hash(const uint8_t *from, uint64_t bytes) {
-    uint64_t h[4] = {1, 2, 3, 4}, w[4];
-    uint64_t i = 0;
-    for (; i + 32 <= bytes; i += 32) {
-        memcpy(w, from + i, 32);
-        for (uint32_t l = 0; l < 4; l++) h[l] = (h[l] ^ w[l]) * 0x9E3779B97F4A7C15, h[l] ^= h[l] >> 32;
-    }
-    uint64_t tail[4] = {};
-    memcpy(tail, from + i, bytes - i);
-    for (uint32_t l = 0; l < 4; l++) h[l] = (h[l] ^ tail[l]) * 0x9E3779B97F4A7C15, h[0] = (h[0] ^ h[l] >> 29) * 0xBF58476D1CE4E5B9;
-    return h[0];
+    MemoryHash hash;
+    hash.Add(from, bytes);
+    return hash.Value();
 }
 
 // Of a few places in a picture's memory, others each turn.
 uint64_t HashSpots(const uint8_t *from, uint64_t bytes, uint32_t turn) {
     const uint64_t step = (bytes - kSpot) / (kSpots * Picture::Look::kTurns);
-    uint64_t hash = turn;
     for (uint32_t i = 0; i < kSpots; i++) __builtin_prefetch(from + (i * Picture::Look::kTurns + turn) * step);
-    for (uint32_t i = 0; i < kSpots; i++)
-        hash = (hash ^ Hash(from + (i * Picture::Look::kTurns + turn) * step, kSpot)) * 0x100000001B3;
-    return hash;
+    MemoryHash hash;
+    for (uint32_t i = 0; i < kSpots; i++) hash.Add(from + (i * Picture::Look::kTurns + turn) * step, kSpot);
+    return hash.Value();
 }
 
 } // namespace
@@ -578,12 +572,15 @@ void TextureStore::Upload(Picture &p, uint32_t level, uint32_t layer) {
     upload_bytes_ += image * slices;
 }
 
-bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &parts) {
+// `pending`: the chip has not written all of it yet. Else this can go before everything in the open pair, where it
+// does not cut a pass in two.
+bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &parts, bool pending) {
     if (p.depth || p.volume()) return false;
     const GuestBuffers::Place place = guest_.At(p.address, p.layout.bytes);
     if (!place.buffer) return false;
     if (guest_.TakeReplaced()) commands_.Order(); // before anything is taken for the open pair
-    if (commands_.Waits(p.address, p.layout.bytes)) commands_.Settle();
+    if (commands_.Waits(p.address, p.layout.bytes)) commands_.Settle(), pending = true;
+    const bool before = !pending && p.used != commands_.pair();
     const uint64_t there = std::min(place.available, p.layout.bytes);
     const uint32_t bytes = p.surface.element_bytes;
     const bool rows = p.surface.tile_mode == 8 || p.surface.tile_mode == 31;
@@ -614,7 +611,7 @@ bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &pa
         if (!job.out.buffer) return false;
     }
     if (!rows) {
-        id<MTLComputeCommandEncoder> compute = commands_.Compute(); // the copies end it, so nobody misses what it had set
+        id<MTLComputeCommandEncoder> compute = before ? commands_.ComputeBefore() : commands_.Compute(); // the copies end it, so nobody misses what it had set
         [compute setComputePipelineState:untile];
         [compute setBuffer:place.buffer offset:place.offset atIndex:0];
         for (size_t i = 0; i < parts.size(); i++) {
@@ -628,7 +625,7 @@ bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &pa
             [compute dispatchThreads:MTLSizeMake(job.row / 4, l.height, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
         }
     }
-    id<MTLBlitCommandEncoder> blit = commands_.Blit(@"pictures from memory");
+    id<MTLBlitCommandEncoder> blit = before ? commands_.BlitBefore() : commands_.Blit(@"pictures from memory");
     for (size_t i = 0; i < parts.size(); i++)
         [blit copyFromBuffer:jobs[i].out.buffer
                    sourceOffset:jobs[i].out.offset
@@ -677,6 +674,7 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
     for (const DrawnPlace &d : drawn_)
         if (d.address < p.end && d.end > p.address && d.picture != &p) near.push_back(d.picture);
     std::vector<LevelAndLayer> on_chip;
+    bool some_pending = false;
 
     if (p.shared) {
         uint64_t oldest = UINT64_MAX;
@@ -697,9 +695,10 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
             const MemoryWrites::Found found = writes_.Newer(p.address, p.layout.bytes, oldest);
             if (!oldest || found.number) {
                 const bool pending = found.by_gpu && Pending(found.number);
-                for (uint32_t level = 0; pending && level < p.surface.levels; level++)
+                const bool on_it = pending || (found.by_gpu && p.layout.bytes >= kReadOnChip);
+                for (uint32_t level = 0; on_it && level < p.surface.levels; level++)
                     for (uint32_t layer = 0; layer < p.surface.layers; layer++) on_chip.push_back({level, layer});
-                if (pending && UploadOnChip(p, on_chip)) {
+                if (on_it && UploadOnChip(p, on_chip, pending)) {
                     for (Picture::Part &part : p.parts) part = {number_, false};
                     StartLook(p);
                 } else {
@@ -743,7 +742,9 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
                 // ever comes from drawing.
                 part = {std::max<uint64_t>(found.number, 1), true};
             } else if (from_memory) {
-                if (found.by_gpu && Pending(found.number)) on_chip.push_back({level, layer});
+                const bool pending = found.by_gpu && Pending(found.number);
+                some_pending |= pending;
+                if (pending || (found.by_gpu && bytes >= kReadOnChip)) on_chip.push_back({level, layer});
                 else Upload(p, level, layer);
                 uploaded = true;
                 part = {std::max<uint64_t>(found.number, 1), false};
@@ -751,8 +752,8 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
                 CopyPart(*best, best_level, best_layer, p, level, layer);
             }
         }
-    if (!on_chip.empty() && !UploadOnChip(p, on_chip)) {
-        WaitFor(p);
+    if (!on_chip.empty() && !UploadOnChip(p, on_chip, some_pending)) {
+        if (some_pending) WaitFor(p);
         for (const LevelAndLayer &part : on_chip) Upload(p, part.level, part.layer);
     }
     p.checked = number_;
