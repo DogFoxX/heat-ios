@@ -3,11 +3,11 @@
 #pragma once
 #include <stdbool.h>
 
-// The most that races took on the iPhone, both drawn at 768x432, without what is counted below: 5,482 in 0.3.6-1 with
-// half the room for textures; 5,732 in 0.3.4-1 with all of it, 136 of them pictures that were there twice. One race
-// each. In it are up to 500 of textures that texture_store.mm gives up when it gets tight.
-static const double kMemoryRest = 5430, kMemoryCanShrink = 500;
-static const double kMemoryFullTextures = 120; // that the PS4's room for textures takes more than half of it (heat-pc: 260)
+// What sessions took at most on the iPhone with half the room for textures, without what is counted below: 5,399 in
+// 0.1.0-5 with everything else as on the PS4, 4,938 in 0.2.0-9 with the preset Balanced. In it are up to 500 of
+// textures that texture_store.mm gives up when it gets tight.
+static const double kMemoryRest = 5340, kMemoryCanShrink = 500;
+static const double kMemoryFullTextures = 210; // that the PS4's room for textures takes more than half of it (heat-pc: 260)
 static const double kMemoryLeaveFree = 500;   // as texture_store.mm does
 
 struct HeatMemoryChoice {

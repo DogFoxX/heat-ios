@@ -107,10 +107,10 @@ static NSDictionary<NSString *, NSString *> *Defaults(void) {
     static NSDictionary *defaults;
     if (!defaults) {
         // The highest that fits beside the other defaults.
-        const struct HeatMemoryChoice all = {true, 100, HeatCanUpscale() ? UpscalingFactor(@"quality") : 0};
+        const struct HeatMemoryChoice all = {true, 100, 0};
         defaults = @{HeatLogLevelSetting: @"normal",
                      HeatRenderScaleSetting: @"100",
-                     HeatGraphicsPresetSetting: @"normal",
+                     HeatGraphicsPresetSetting: @"balanced",
                      HeatTextureQualitySetting: HeatMemoryFits(HeatMemoryLimit(), all) ? @"normal" : @"medium",
                      HeatAntiAliasingSetting: @"taa",
                      HeatAnisotropySetting: @"game",
@@ -125,8 +125,7 @@ static NSDictionary<NSString *, NSString *> *Defaults(void) {
                      HeatPostProcessSetting: @"normal",
                      HeatDepthOfFieldSetting: @"normal",
                      HeatMotionBlurSetting: @"on",
-                     // Without the upscaling the graphics chip is too slow for 30 frames a second.
-                     HeatUpscalingSetting: @"on",
+                     HeatUpscalingSetting: @"off",
                      HeatUpscalingTargetSetting: @"quality",
                      HeatFrameRateSetting: @"30",
                      HeatMatchRefreshSetting: @"off",
