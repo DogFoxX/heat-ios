@@ -50,5 +50,8 @@ CLAUDE.md
 /assets/icons/handbrake.svg
 /assets/icons/nitrous.svg
 /assets/icons/rear-view.svg
+# Mods, which are not part of the project
+/assets/mods/
+
 # Exported profiles
 /Heat-profiles-*.zip
