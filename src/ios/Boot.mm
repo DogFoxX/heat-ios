@@ -199,6 +199,7 @@ static NSString *MountGame(void) {
         if (std::vector<uint8_t> chunks = package->Item(content::Package::kChunks); !chunks.empty()) console::setup.chunks = std::move(chunks);
         files.Mount("/app0", kernel::PackageVolume(package));
     }
+    console::setup.dlc.clear(); // from the last start
     for (HeatDlc *dlc in HeatAllDlc())
         if ([found hasDlc:dlc]) console::setup.dlc.push_back(dlc.contentId.UTF8String);
     HeatLog("app", "%zu DLC", console::setup.dlc.size());
