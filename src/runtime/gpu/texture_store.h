@@ -71,7 +71,7 @@ struct Picture {
     uint64_t version = 0;       // another one each time its texture is replaced; no two pictures ever have the same
     uint64_t bytes = 0;         // of its textures, as counted
     uint64_t filled = 0;        // the pair that last copied something into it on the graphics chip
-    uint64_t read_late = 0;     // the pair in which the chip itself reads the game's memory for it
+    uint64_t read_late = 0;     // the pair in which the chip writes what it then reads for it from the game's memory
     bool alone_known = false;   // until a picture at its address comes or goes
     bool alone = false;         // no other picture at its address may be the newer one
     uint32_t changes = 0;       // how often the game itself wrote to it
@@ -278,7 +278,7 @@ class TextureStore {
     uint64_t say_at_ = 1024ull << 20, forgotten_ = 0, forgotten_drawn_ = 0;
     uint64_t remade_ = 0, changes_ = 0, looked_bytes_ = 0;
     uint64_t uploads_ = 0, upload_bytes_ = 0, copies_ = 0, copied_bytes_ = 0, tiles_ = 0, packed_ = 0, replaced_ = 0, ignored_writes_ = 0, waits_ = 0, clears_ = 0;
-    uint64_t on_chip_ = 0, reused_ = 0, replaced_copies_ = 0, early_saved_ = 0;
+    uint64_t on_chip_ = 0, unsure_ = 0, reused_ = 0, replaced_copies_ = 0, early_saved_ = 0;
     uint32_t refused_ = 0, unreadable_ = 0, unseen_ = 0, said_waits_ = 0, lost_ = 0;
 };
 

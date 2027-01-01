@@ -28,6 +28,7 @@ constexpr uint64_t kSweepEach = 30;           // presents: looks for copies whos
 constexpr size_t kMostAreas = 256;            // of one picture that are remembered
 constexpr uint64_t kReadOnChip = 64 << 10;    // what the graphics chip wrote and is at least so large, it reads itself
 constexpr uint64_t kPruneEach = 256;          // presents
+constexpr uint64_t kSurelySame = 3;           // presents: so soon the game does not write over what its chip has just made
 
 // Compressed formats can be seen as nothing else, except with or without sRGB: neighbours in Metal's list.
 bool SameBlocks(MTLPixelFormat a, MTLPixelFormat b) {
@@ -89,6 +90,9 @@ const EarlyCopy *TextureStore::Early(const Picture &p) const {
     return &at->second;
 }
 
+// The game's processor can read them as they are; everything else is in tiles.
+static bool PlainRows(const Surface &s) { return s.tile_mode == 8 || s.tile_mode == 31; }
+
 bool TextureStore::TakeFilms(std::map<uint64_t, uint64_t> *films) {
     if (!std::exchange(films_changed_, false)) return false;
     films->clear();
@@ -102,6 +106,7 @@ void TextureStore::StartLook(Picture &p) {
         if (part.drawn) return; // memory does not say what it holds
     if (p.read_late > commands_.done()) {
         p.look.later = true;
+        p.look.present = present_;
         return;
     }
     if (const EarlyCopy *early = Early(p)) {
@@ -129,6 +134,12 @@ void TextureStore::StartLook(Picture &p) {
 void TextureStore::Look(Picture &p) {
     auto &look = p.look;
     if (look.later && p.read_late <= commands_.done()) {
+        // What memory held when the chip read it, nobody has seen. Taken from memory now, something new would count as
+        // known, and the old picture stay: pieces of ground had the heights of another place.
+        if (PlainRows(p.surface) || present_ - look.present > kSurelySame) {
+            look = {}, unsure_++;
+            return MemoryChanged(p.address, p.layout.bytes, false);
+        }
         StartLook(p);
         // The chip copied it there, and could not see that it is one to replace.
         if (icons_ && look.bytes && LikeIcon(p) && IsIcon(p, *icons_)) return look.bytes = 0, MemoryChanged(p.address, p.layout.bytes, false);
@@ -682,6 +693,7 @@ bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &pa
 
 // Of a texture that the processor writes: everything at once.
 void TextureStore::Fill(Picture &p) {
+    p.read_late = 0;
     if (p.used) {
         Spared(p);
         p.texture = NewTexture(p);
@@ -1374,12 +1386,12 @@ void TextureStore::LogUse() const {
             "textures: %zu with %llu MiB, %zu of them drawn (%llu MiB); %llu uploads (%llu MiB), %llu copies (%llu MiB, %llu of only the "
             "tiles that changed), %llu tiles put in place, %llu replaced, "
             "%llu clears, %llu waits, %llu partial writes ignored, %u refused, "
-            "%llu changed by the game (%llu MiB compared), %llu given up as their memory has another, %llu and %llu drawn for want of room, %llu read on the graphics chip, %llu textures "
+            "%llu changed by the game (%llu MiB compared), %llu given up as their memory has another, %llu and %llu drawn for want of room, %llu read on the graphics chip (%llu of them once more), %llu textures "
             "used again (%llu MiB wait for that), %zu films (%llu pictures were overwritten before we came to them), %zu writes known",
             pictures_.size(), bytes_ >> 20, drawn_.size(), drawn_bytes >> 20, uploads_, upload_bytes_ >> 20, copies_,
             copied_bytes_ >> 20, tiles_, packed_, replaced_,
             clears_, waits_, ignored_writes_, refused_, changes_, looked_bytes_ >> 20, replaced_copies_, forgotten_, forgotten_drawn_,
-            on_chip_, reused_, (spare_bytes_ + spare_copy_bytes_) >> 20, films_.size(), early_saved_, writes_.size());
+            on_chip_, unsure_, reused_, (spare_bytes_ + spare_copy_bytes_) >> 20, films_.size(), early_saved_, writes_.size());
 }
 
 } // namespace gpu
