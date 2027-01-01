@@ -788,6 +788,8 @@ void Renderer::OnDraw(Queue &queue, const DrawCall &call) {
     if (call.indirect && raster.primitive == kRectangles && !FindRectangleArguments(call.indirect, &rectangle_draw_))
         return void(LeaveOut("indirect rectangles"));
     if (patches) {
+        // The next time the pass that is open goes off before it begins, so that these need not end it.
+        if (uint32_t width, height; IsOpen(to, &width, &height)) patched_[KeyOf(pass_)] = frame_;
         if (!PreparePatches(call, registers, first_vertex)) return;
     } else if (!call.indirect && (!commands_.Fresh() || commands_.encoder())) {
         // If patches will come in this pass, as in the last frame, what is before it goes off now, not in
