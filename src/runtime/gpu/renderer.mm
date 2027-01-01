@@ -112,6 +112,7 @@ void Renderer::Present(uint64_t address) {
     frame_++;
     send_ = false;
     WatchFlicker(address);
+    textures_.GiveBack();
     if (!commands_.empty()) commands_.Commit();
     if (const uint64_t pair = commands_.TakeLost()) textures_.Lost(pair);
     textures_.Presented();
@@ -1256,6 +1257,7 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
 }
 
 void Renderer::OnSignal(Queue &queue, const Signal &signal) {
+    textures_.GiveBack();
     if (signal.address) labels_.insert(signal.address & ~3ull);
     host_.OnSignal(queue, signal);
     if (commands_.ended() < kEncodersPerPair) return;
@@ -1270,6 +1272,7 @@ void Renderer::OnWrite(Queue &, uint64_t address, const uint32_t *values, uint32
         // chip writes there could come before one that the game asked for earlier.
         if (auto *to = static_cast<uint32_t *>(memory_.At(address & ~3ull, uint64_t(count) * 4))) {
             const uint32_t first = values[0], second = count > 1 ? values[1] : 0;
+            textures_.GiveBack();
             commands_.Then([=] {
                 __atomic_store_n(to, first, __ATOMIC_RELEASE);
                 if (count > 1) __atomic_store_n(to + 1, second, __ATOMIC_RELEASE);

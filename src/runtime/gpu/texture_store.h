@@ -131,6 +131,10 @@ class TextureStore {
 
     // By the open encoder. `area`: it changed nothing else.
     void Wrote(Picture &picture, uint32_t level, uint32_t layer, const ShaderLibrary::Area *area = nullptr);
+    // Pictures in plain rows are what the game's own code reads: where plants may grow, how bright the world is. It
+    // has the chip copy them there, waits for that and looks at its memory. So what was drawn to such a picture
+    // goes there too, before the game is told that the chip is done.
+    void GiveBack();
     // The game compresses tiles into a plain picture with a texel for each block, and draws with the compressed
     // one in the same memory. Both take up to 64 MiB. So once there is the compressed one, a tile goes into a
     // small texture and from there to its place. Packed(): the compressed picture that `description` writes to,
@@ -227,6 +231,13 @@ class TextureStore {
         Picture *picture;
     };
     std::vector<DrawnPlace> drawn_;
+    struct Owed {
+        Picture *picture;
+        uint32_t level, layer;
+    };
+    std::vector<Owed> owed_; // drawn since the last GiveBack()
+    uint64_t given_back_ = 0, given_back_bytes_ = 0;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> given_sizes_; // for the log: a line for the first of each
     std::vector<uint64_t> stencils_; // addresses of stencil values, few
     LastWrites last_;
     uint64_t serials_ = 0;

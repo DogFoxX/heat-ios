@@ -1130,6 +1130,36 @@ void TextureStore::Wrote(Picture &p, uint32_t level, uint32_t layer, const Shade
     if (checked) p.checked = number_;
     p.written_in = commands_.encoder();
     NoteDrawn(p);
+    if (!PlainRows(p.surface) || p.surface.blocks || p.depth || p.volume() || p.surface.samples > 1) return;
+    for (const Owed &known : owed_)
+        if (known.picture == &p && known.level == level && known.layer == layer) return;
+    owed_.push_back({&p, level, layer});
+}
+
+void TextureStore::GiveBack() {
+    for (const Owed &owed : std::exchange(owed_, {})) {
+        Picture &p = *owed.picture;
+        const SurfaceLevel &l = p.layout.level[owed.level];
+        const uint64_t row = uint64_t(l.pitch) * p.surface.element_bytes, start = l.offset + owed.layer * l.rows * row;
+        const uint64_t bytes = l.height * row;
+        const GuestBuffers::Place place = guest_.At(p.address + start, bytes);
+        if (!place.buffer || place.available < bytes) continue; // the game gave the memory back
+        if (guest_.TakeReplaced()) commands_.Order();
+        FinishClears(p);
+        [commands_.Blit(@"pictures for the game") copyFromTexture:p.texture
+                                                       sourceSlice:owed.layer
+                                                       sourceLevel:owed.level
+                                                      sourceOrigin:MTLOriginMake(0, 0, 0)
+                                                        sourceSize:SizeAt(p.surface, owed.level)
+                                                          toBuffer:place.buffer
+                                                 destinationOffset:place.offset
+                                            destinationBytesPerRow:row
+                                          destinationBytesPerImage:bytes];
+        Use(p);
+        given_back_++, given_back_bytes_ += bytes;
+        if (!given_sizes_[{l.width, l.height}]++)
+            HeatLog("render", "what is drawn to picture 0x%llx (%ux%u, %u bytes each) goes to the game's memory", p.address, l.width, l.height, p.surface.element_bytes);
+    }
 }
 
 Picture *TextureStore::Packed(const gcn::ImageDescriptor &description, const ShaderLibrary::Area &area) {
@@ -1307,6 +1337,7 @@ std::vector<Picture *> TextureStore::DrawnSince(uint64_t number) {
 void TextureStore::Forget(Picture *picture) {
     bytes_ -= picture->bytes;
     std::erase_if(drawn_, [&](const DrawnPlace &d) { return d.picture == picture; });
+    std::erase_if(owed_, [&](const Owed &o) { return o.picture == picture; });
     // Not those that programs write to: nothing makes such a picture black at first.
     if (picture->drawn && !picture->shared && picture->texture && !(picture->usage & MTLTextureUsageShaderWrite)) {
         spare_bytes_ += picture->texture.allocatedSize;
@@ -1387,11 +1418,11 @@ void TextureStore::LogUse() const {
             "tiles that changed), %llu tiles put in place, %llu replaced, "
             "%llu clears, %llu waits, %llu partial writes ignored, %u refused, "
             "%llu changed by the game (%llu MiB compared), %llu given up as their memory has another, %llu and %llu drawn for want of room, %llu read on the graphics chip (%llu of them once more), %llu textures "
-            "used again (%llu MiB wait for that), %zu films (%llu pictures were overwritten before we came to them), %zu writes known",
+            "used again (%llu MiB wait for that), %zu films (%llu pictures were overwritten before we came to them), %zu writes known, %llu given to the game (%llu KiB)",
             pictures_.size(), bytes_ >> 20, drawn_.size(), drawn_bytes >> 20, uploads_, upload_bytes_ >> 20, copies_,
             copied_bytes_ >> 20, tiles_, packed_, replaced_,
             clears_, waits_, ignored_writes_, refused_, changes_, looked_bytes_ >> 20, replaced_copies_, forgotten_, forgotten_drawn_,
-            on_chip_, unsure_, reused_, (spare_bytes_ + spare_copy_bytes_) >> 20, films_.size(), early_saved_, writes_.size());
+            on_chip_, unsure_, reused_, (spare_bytes_ + spare_copy_bytes_) >> 20, films_.size(), early_saved_, writes_.size(), given_back_, given_back_bytes_ >> 10);
 }
 
 } // namespace gpu
