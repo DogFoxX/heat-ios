@@ -85,6 +85,8 @@ class Pipelines {
     id<MTLComputePipelineState> Untile();
     // How bright each of 16 x 9 parts of a picture is, and how much of it is no number; see flicker.h.
     id<MTLComputePipelineState> Brightness();
+    // The last program of a frame where nothing is to be filtered, see world_tables.h.
+    id<MTLComputePipelineState> Frame();
     // Puts a whole picture on the display's: a triangle over all of it.
     id<MTLRenderPipelineState> Show(MTLPixelFormat format);
 
@@ -98,8 +100,8 @@ class Pipelines {
     id<MTLDevice> device_;
     std::vector<std::unique_ptr<Functions>> functions_;
     std::unordered_map<PipelineKey, id<MTLRenderPipelineState>, PipelineCache::Hash, PipelineCache::Same> draws_;
-    id<MTLComputePipelineState> rectangle_arguments_, copy_words_, untile_, brightness_;
-    bool untile_tried_ = false;
+    id<MTLComputePipelineState> rectangle_arguments_, copy_words_, untile_, brightness_, frame_;
+    bool untile_tried_ = false, frame_tried_ = false;
     std::map<uint32_t, id<MTLRenderPipelineState>> show_;
     std::mutex lock_;
     std::atomic<uint32_t> failed_{0}, compiled_{0};

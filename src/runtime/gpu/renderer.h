@@ -125,6 +125,8 @@ class Renderer final : public CommandSink {
     // MetalFX before the program that brings it to the frame, see world_tables.h. Null: the program stays as it is.
     id<MTLTexture> EnlargeWorld(const ShaderStage &stage, const DispatchCall &call, WorldScaling *scaling);
     void BindWorld(const ShaderStage &stage, const WorldScaling &scaling, id<MTLTexture> large);
+    // That program by ours, where nothing is left to filter.
+    bool MakeFrame(const ShaderStage &stage, const WorldScaling &scaling, id<MTLTexture> large, id<MTLComputeCommandEncoder> compute);
     // See TextureStore::Packed().
     void FindTile(const ShaderStage &stage, const DispatchCall &call, const ShaderLibrary::Area &area);
     void MoveTile(const ShaderStage &stage, const ShaderLibrary::TileWrite &write);
@@ -234,6 +236,7 @@ class Renderer final : public CommandSink {
     TileMemory tiles_;
     Upscaler upscaler_;
     double enlarges_to_ = 0;
+    bool said_frame_ = false;
     uint32_t anisotropy_ = 0; // of this frame, see graphics_settings.h
     World world_;
     std::unordered_set<uint64_t> labels_; // values that queues or the game wait for

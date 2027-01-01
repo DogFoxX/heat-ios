@@ -54,6 +54,7 @@ bool FindWorldScaling(const ShaderLibrary &shaders, const ShaderStage &stage, co
         } else if (bytes == groups[0] * 8ull) columns = true, s.columns = i;
         else if (bytes == groups[1] * 8ull) rows = true, s.rows = i;
         else if (bytes == s.to_width * 8ull) weights = true, s.weights = i;
+        else s.places = i;
     }
     if (buffers != 5 || !columns || !rows || !weights) return false;
     // The constants say how large the world is, which of the pictures is as large.
@@ -71,6 +72,8 @@ bool FindWorldScaling(const ShaderLibrary &shaders, const ShaderStage &stage, co
                 continue;
             good = true;
             s.world = p.resource, s.width = p.width, s.height = p.height;
+            for (const Size &other : pictures)
+                if (other.resource != p.resource) (other.height == 1 ? s.curve : s.menus) = other.resource;
         }
     }
     if (!good) return false;

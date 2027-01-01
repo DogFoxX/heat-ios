@@ -45,6 +45,14 @@ struct Taps {
 
 } // namespace
 
+bool NumbersFor(const WorldScaling &s, uint64_t place_bytes, FrameNumbers *numbers) {
+    const uint32_t *c = s.constant_words;
+    if (s.constant_count < 26 || c[17] & 1) return false;
+    memcpy(numbers, c + 12, 12);
+    numbers->across = c[16], numbers->has_menus = c[17] & 8, numbers->places = uint32_t(place_bytes / 4);
+    return true;
+}
+
 WorldTables TablesFor(const WorldScaling &s, uint32_t width, uint32_t height) {
     WorldTables t;
     for (uint32_t x = 0; x < s.to_width; x += kGroup) {

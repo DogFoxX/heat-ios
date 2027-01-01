@@ -1108,11 +1108,13 @@ id<MTLTexture> Renderer::EnlargeWorld(const ShaderStage &stage, const DispatchCa
     if (found == bindings_[0].end()) return nil;
     const Texture &world = *found;
     const uint32_t width = uint32_t(std::lround(scaling->to_width * enlarges_to_)), height = uint32_t(std::lround(scaling->to_height * enlarges_to_));
+    scaling->whole = scaling->width == scaling->to_width && scaling->height == scaling->to_height;
     if (scaling->width >= width || scaling->height >= height || !world.picture || world.picture->surface.levels != 1 ||
         world.picture->surface.layers != 1)
         return nil;
     id<MTLTexture> large = upscaler_.Enlarge(commands_, world.picture->texture, world.texture, width, height);
     world_.enlarged = large != nil, world_.failed = !large;
+    scaling->whole = large && width == scaling->to_width && height == scaling->to_height;
     return large;
 }
 
@@ -1129,6 +1131,44 @@ void Renderer::BindWorld(const ShaderStage &stage, const WorldScaling &scaling, 
     set(scaling.constants, tables.constants);
     set(scaling.weights, tables.weights);
     SetTexture(kCompute, uint32_t(stage.program->slot(scaling.world)), large);
+}
+
+// The same program where MetalFX gave the world the frame's size: each pixel is the world's own, so ours leaves
+// out the reading of four for each. (A world drawn at that size the game itself finishes with another program.)
+// Only for the program that it was written after.
+bool Renderer::MakeFrame(const ShaderStage &stage, const WorldScaling &s, id<MTLTexture> large, id<MTLComputeCommandEncoder> compute) {
+    constexpr uint64_t kKnown = 0x47FA0E3B11BE0613;
+    FrameNumbers numbers;
+    gcn::BufferDescriptor places;
+    if (shaders_.CodeHash(*stage.program) != kKnown || s.places >= stage.program->resources().size() || !ShaderLibrary::Buffer(stage, s.places, &places) ||
+        !NumbersFor(s, available_[s.places], &numbers))
+        return false;
+    id<MTLTexture> pictures[4] = {large};
+    for (const Texture &t : bindings_[0]) {
+        const int n = t.written ? 3 : t.resource == s.world ? 0 : t.resource == s.curve ? 1 : t.resource == s.menus ? 2 : -1;
+        if (n < 0 || !t.picture || t.texture.textureType != MTLTextureType2D) return false;
+        if (!pictures[n]) pictures[n] = t.texture;
+    }
+    const uint32_t width = s.to_width, height = s.to_height;
+    if (!pictures[1] || !pictures[2] || !pictures[3] || pictures[0].width != width || pictures[0].height != height) return false;
+    const GuestBuffers::Place at = guest_.At(places.base_address, places.size_bytes());
+    const std::vector<gcn::Resource> &all = stage.program->resources();
+    uint32_t sampler[8];
+    size_t n = s.curve;
+    while (n < all.size() && all[n].kind != gcn::Resource::kSampler) n++;
+    id<MTLComputePipelineState> pipeline = pipelines_.Frame();
+    if (!at.buffer || n == all.size() || !pipeline) return false;
+    ShaderLibrary::Words(stage, n, sampler);
+    if (!std::exchange(said_frame_, true)) HeatLog("render", "the world has the frame's size: put into it without the filter");
+    [compute setComputePipelineState:pipeline];
+    bound_->pipeline = pipeline;
+    for (uint32_t i = 0; i < 4; i++) SetTexture(kCompute, i, pictures[i]);
+    SetSampler(kCompute, 0, Sampler(sampler, false));
+    SetBytes(kCompute, 0, &numbers, sizeof numbers);
+    SetBuffer(kCompute, 1, at.buffer, at.offset);
+    KeepApart(compute);
+    [compute dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+    return true;
 }
 
 // A program that writes a tile of blocks: into which compressed picture, if that can be done without the plain one.
@@ -1235,7 +1275,8 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
     if (tile_.to) MoveTile(stage, write);
     const uint32_t *size = stage.program->state.threads;
     const MTLSize each = MTLSizeMake(size[0], size[1], size[2]);
-    if (call.indirect) {
+    if (scaling.whole && MakeFrame(stage, scaling, large, compute)) {
+    } else if (call.indirect) {
         const GuestBuffers::Place place = guest_.At(call.indirect, 12);
         if (!place.buffer) return void(LeaveOut("indirect dispatch"));
         order_.Memory(call.indirect & ~3ull, 12, false);

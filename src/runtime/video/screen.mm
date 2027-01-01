@@ -310,7 +310,8 @@ class PhoneScreen final : public Screen {
     // for a render scale above 100 %. The picture in the drawable's size by MetalFX, or as it is where that isn't on or can't do it.
     // The spatial scaler: the temporal one needs the game's motion, which the finished frame lacks.
     id<MTLTexture> Upscaled(id<MTLCommandBuffer> buffer, id<MTLTexture> picture, NSUInteger width, NSUInteger height) {
-        if (enlarges_to_ <= 0 || width < picture.width || height < picture.height) return picture;
+        if (enlarges_to_ <= 0 || width < picture.width || height < picture.height || (width == picture.width && height == picture.height))
+            return picture;
         if (width != scaled_width_ || height != scaled_height_ || picture.width != scaler_.inputWidth ||
             picture.height != scaler_.inputHeight) {
             scaled_width_ = width, scaled_height_ = height;

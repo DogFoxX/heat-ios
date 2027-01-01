@@ -74,6 +74,30 @@ kernel void main0(texture2d<float> picture [[texture(0)]], device uint *out [[bu
 }
 )";
 
+// The game's last program for a world that has the frame's size, without its filter: see world_tables.h.
+// tools/test_runtime.py compares the two.
+const char *const kFrame = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Frame { float light, menus, cover; uint across, has_menus, places; };
+kernel void main0(texture2d<float> world [[texture(0)]], texture2d<float> curve [[texture(1)]], texture2d<float> menus [[texture(2)]],
+                  texture2d<float, access::write> frame [[texture(3)]], sampler smooth [[sampler(0)]], constant Frame &f [[buffer(0)]],
+                  constant uint *places [[buffer(1)]], uint2 at [[thread_position_in_grid]]) {
+    if (at.x >= frame.get_width() || at.y >= frame.get_height()) return;
+    float3 c = f.light * world.read(at).rgb;
+    c = float3(curve.sample(smooth, float2(c.r, 0.5f), level(0.0f)).r, curve.sample(smooth, float2(c.g, 0.5f), level(0.0f)).r,
+               curve.sample(smooth, float2(c.b, 0.5f), level(0.0f)).r);
+    uint place = f.across * (at.y >> 2) + (at.x >> 7);
+    if (f.has_menus && place < f.places && (places[place] >> (at.x >> 2 & 31u) & 1u)) {
+        float4 m = menus.read(at);
+        c = c * (1.0f - f.cover * m.a) + f.menus * m.rgb;
+    }
+    float3 s = saturate(c);
+    s = select(1.055f * exp2(0.416666657f * log2(s)) - 0.055f, 12.92f * s, c <= 0.0031308f);
+    frame.write(float4(s.b, s.g, s.r, 1.0f), at); // as the game writes it
+}
+)";
+
 const char *const kShow = R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -433,6 +457,11 @@ id<MTLComputePipelineState> Pipelines::Untile() {
 id<MTLComputePipelineState> Pipelines::Brightness() {
     if (!brightness_) brightness_ = MakeDispatch(Compile(kBrightness, "own", 5), 5);
     return brightness_;
+}
+
+id<MTLComputePipelineState> Pipelines::Frame() {
+    if (!frame_ && !std::exchange(frame_tried_, true)) frame_ = MakeDispatch(Compile(kFrame, "own", 6), 6);
+    return frame_;
 }
 
 id<MTLRenderPipelineState> Pipelines::Show(MTLPixelFormat format) {
