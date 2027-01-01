@@ -605,15 +605,18 @@ void TextureStore::Upload(Picture &p, uint32_t level, uint32_t layer) {
     upload_bytes_ += image * slices;
 }
 
-// `pending`: the chip has not written all of it yet. Else this can go before everything in the open pair, where it
-// does not cut a pass in two.
-bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &parts, bool pending) {
+// `unsent`: the open pair writes some of it. Else this can go before everything in that pair, where it does not cut
+// a pass in two. The game moves textures about in its memory with the graphics chip, many in a frame: in the phone's
+// log of 0.2.0-1 a frame was cut 28 times for them. So with a pass open the pair goes off, once, and the rest fits.
+bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &parts, bool unsent, bool pending) {
     if (p.depth || p.volume()) return false;
     const GuestBuffers::Place place = guest_.At(p.address, p.layout.bytes);
     if (!place.buffer) return false;
     if (guest_.TakeReplaced()) commands_.Order(); // before anything is taken for the open pair
-    if (commands_.Waits(p.address, p.layout.bytes)) commands_.Settle(), pending = true;
-    const bool before = !pending && p.used != commands_.pair();
+    if (commands_.Waits(p.address, p.layout.bytes)) unsent = true;
+    if (unsent && commands_.draws()) commands_.Commit(), unsent = false;
+    else if (commands_.Waits(p.address, p.layout.bytes)) commands_.Settle();
+    const bool before = !unsent && p.used != commands_.pair();
     const uint64_t there = std::min(place.available, p.layout.bytes);
     const uint32_t bytes = p.surface.element_bytes;
     const bool rows = p.surface.tile_mode == 8 || p.surface.tile_mode == 31;
@@ -645,6 +648,7 @@ bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &pa
     }
     if (!rows) {
         id<MTLComputeCommandEncoder> compute = before ? commands_.ComputeBefore() : commands_.Compute(); // the copies end it, so nobody misses what it had set
+        if (!before) [compute memoryBarrierWithScope:MTLBarrierScopeBuffers]; // dispatches of the game could have made what this reads
         [compute setComputePipelineState:untile];
         [compute setBuffer:place.buffer offset:place.offset atIndex:0];
         for (size_t i = 0; i < parts.size(); i++) {
@@ -669,7 +673,8 @@ bool TextureStore::UploadOnChip(Picture &p, const std::vector<LevelAndLayer> &pa
                destinationSlice:parts[i].layer
                destinationLevel:parts[i].level
               destinationOrigin:MTLOriginMake(0, 0, 0)];
-    p.filled = p.read_late = commands_.pair();
+    p.filled = commands_.pair();
+    p.read_late = pending ? commands_.pair() : 0; // else StartLook() can see now what it will read
     on_chip_ += parts.size();
     Use(p);
     return true;
@@ -707,7 +712,7 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
     for (const DrawnPlace &d : drawn_)
         if (d.address < p.end && d.end > p.address && d.picture != &p) near.push_back(d.picture);
     std::vector<LevelAndLayer> on_chip;
-    bool some_pending = false;
+    bool some_pending = false, some_unsent = false;
 
     if (p.shared) {
         uint64_t oldest = UINT64_MAX;
@@ -731,7 +736,7 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
                 const bool on_it = pending || (found.by_gpu && p.layout.bytes >= kReadOnChip);
                 for (uint32_t level = 0; on_it && level < p.surface.levels; level++)
                     for (uint32_t layer = 0; layer < p.surface.layers; layer++) on_chip.push_back({level, layer});
-                if (on_it && UploadOnChip(p, on_chip, pending)) {
+                if (on_it && UploadOnChip(p, on_chip, Unsent(found.number), pending)) {
                     for (Picture::Part &part : p.parts) part = {number_, false};
                     StartLook(p);
                 } else {
@@ -776,7 +781,7 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
                 part = {std::max<uint64_t>(found.number, 1), true};
             } else if (from_memory) {
                 const bool pending = found.by_gpu && Pending(found.number);
-                some_pending |= pending;
+                some_pending |= pending, some_unsent |= found.by_gpu && Unsent(found.number);
                 if (pending || (found.by_gpu && bytes >= kReadOnChip)) on_chip.push_back({level, layer});
                 else Upload(p, level, layer);
                 uploaded = true;
@@ -785,7 +790,7 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
                 CopyPart(*best, best_level, best_layer, p, level, layer);
             }
         }
-    if (!on_chip.empty() && !UploadOnChip(p, on_chip, some_pending)) {
+    if (!on_chip.empty() && !UploadOnChip(p, on_chip, some_unsent, some_pending)) {
         if (some_pending) WaitFor(p);
         for (const LevelAndLayer &part : on_chip) Upload(p, part.level, part.layer);
     }

@@ -247,12 +247,19 @@ bool Renderer::LeaveOut(const char *reason) {
 
 // --- Encoders -------------------------------------------------------------------------------------
 
-void Renderer::Select(id encoder, uint64_t number, bool compute) {
-    bound_ = &bounds_[compute];
+void Renderer::Select(id encoder, uint64_t number, Open which) {
+    bound_ = &bounds_[which];
     encoder_ = encoder;
     if (bound_->encoder == number) return;
     *bound_ = {};
     bound_->encoder = number;
+}
+
+void Renderer::KeepApart(id<MTLComputeCommandEncoder> compute) {
+    counts_.jobs++;
+    if (!order_.Waits(commands_.encoder())) return;
+    counts_.barriers++;
+    [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
 }
 
 void Renderer::SetBuffer(Where where, uint32_t slot, id<MTLBuffer> buffer, uint64_t offset) {
@@ -442,6 +449,7 @@ void Renderer::ResolveTexture(const ShaderStage &stage, uint32_t index, std::vec
 
 void Renderer::ResolveTextures() {
     const double start = Seconds();
+    const uint64_t pair = commands_.pair();
     // Finding one picture can replace the texture of another that was found before.
     for (uint32_t attempt = 0; attempt < 4; attempt++) {
         const uint64_t remade = textures_.remade();
@@ -453,6 +461,7 @@ void Renderer::ResolveTextures() {
         }
         if (textures_.remade() == remade) break;
     }
+    if (commands_.pair() != pair) KeepFound(); // filling one sent it off
     counts_.texture_seconds += Seconds() - start;
 }
 
@@ -484,6 +493,7 @@ void Renderer::Bind(const ShaderStage &stage, const std::vector<Texture> &textur
         const uint64_t bytes = std::min({d.size_bytes(), place.available, uint64_t(UINT32_MAX)});
         available_[i] = uint32_t(bytes);
         Uses(d.base_address & ~3ull, bytes);
+        if (ordered_) order_.Memory(d.base_address & ~3ull, bytes, r.written);
         if (r.kind == gcn::Resource::kConstants && !r.indexed && r.reach * 4ull > bytes) {
             // The program does not ask how many there are: what is past the end is 0.
             const Slice slice = commands_.Take(r.reach * 4ull);
@@ -503,6 +513,14 @@ void Renderer::Bind(const ShaderStage &stage, const std::vector<Texture> &textur
     for (const Texture &t : textures) SetTexture(where, t.slot, t.texture);
     const gcn::Metal &metal = program.metal;
     if (metal.shared >= 0) SetBuffer(where, uint32_t(metal.shared), shared_data_, 0);
+    if (ordered_) {
+        for (const Texture &t : textures) {
+            if (t.picture) order_.Picture(t.picture, t.written);
+            else if (t.written) order_.Unknown();
+            else order_.Picture((__bridge const void *)t.texture, false);
+        }
+        if (metal.shared >= 0) order_.SharedData();
+    }
     if (metal.numbers >= 0) {
         const uint32_t *r = registers.value, control = r[kViewportControl];
         const auto value = [&](uint32_t bit, float otherwise) { return control >> bit & 1 ? Float(r[kViewport + bit]) : otherwise; };
@@ -597,7 +615,11 @@ uint64_t Renderer::KeyOf(const Attachments &a) {
 void Renderer::CommitEarly() {
     commands_.Commit();
     send_ = false;
-    // What was found for the draw at hand counts as used by the pair that it goes into.
+    KeepFound();
+}
+
+// What was found for the draw at hand counts as used by the pair that it goes into.
+void Renderer::KeepFound() {
     for (size_t s = 0; s < stages_.size() && s < std::size(bindings_); s++)
         for (const Texture &t : bindings_[s])
             if (t.picture) textures_.Use(*t.picture);
@@ -606,7 +628,7 @@ void Renderer::CommitEarly() {
 bool Renderer::OpenPass(const Attachments &wanted) {
     uint32_t width, height;
     if (IsOpen(wanted, &width, &height)) {
-        Select(pass_encoder_, pass_number_, false);
+        Select(pass_encoder_, pass_number_, kPass);
         return true;
     }
 
@@ -658,7 +680,7 @@ bool Renderer::OpenPass(const Attachments &wanted) {
     pass_width_ = width, pass_height_ = height;
     pass_written_ = 0;
     counts_.passes++;
-    Select(pass_encoder_, pass_number_, false);
+    Select(pass_encoder_, pass_number_, kPass);
     return pass_encoder_ != nil;
 }
 
@@ -940,11 +962,14 @@ bool Renderer::FindRectangleArguments(uint64_t address, Slice *out) {
     id<MTLComputeCommandEncoder> compute = commands_.Compute();
     const Slice slice = commands_.TakePrivate(kArgumentsAtOnce * kArgumentsBytes);
     if (!count || !slice.buffer) return false;
-    Select(compute, commands_.encoder(), true);
+    Select(compute, commands_.encoder(), kDispatches);
     if (bound_->pipeline != pipeline) [compute setComputePipelineState:pipeline];
     bound_->pipeline = pipeline;
     SetBuffer(kCompute, 0, place.buffer, place.offset);
     SetBuffer(kCompute, 1, slice.buffer, slice.offset);
+    order_.Begin();
+    order_.Memory(address, uint64_t(count) * 16, false);
+    KeepApart(compute);
     [compute dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(16, 1, 1)];
     if (arguments_.size() > 16) arguments_.clear();
     arguments_.push_back({slice, commands_.pair(), address, writes_});
@@ -993,6 +1018,8 @@ bool Renderer::WaitsForPatches(const DrawCall &call) const {
 
 // The first two programs of patches run as dispatches, before the pass that draws them. As on the
 // PS4 some patches share a piece of memory, in which each program finds what the one before left.
+// The ground is a few hundred small jobs in a frame: if each waits for the one before, that waiting
+// is all they cost, however few triangles there are. So they run side by side, see commands.h.
 bool Renderer::PreparePatches(const DrawCall &call, const Registers &registers, uint32_t first_vertex) {
     id<MTLComputePipelineState> vertices = pipelines_.Dispatch(*stages_[0].program), control = pipelines_.Dispatch(*stages_[1].program);
     if (!vertices || !control) return LeaveOut("patches do not compile");
@@ -1025,8 +1052,15 @@ bool Renderer::PreparePatches(const DrawCall &call, const Registers &registers, 
     patches_.factors = commands_.TakePrivate(patches_.factor_bytes * call.instances);
     if (!patches_.memory.buffer || !patches_.factors.buffer) return LeaveOut("memory for patches");
 
-    id<MTLComputeCommandEncoder> compute = commands_.ComputeBefore();
-    Select(compute, commands_.encoder_before(), true);
+    id<MTLComputeCommandEncoder> compute = nil;
+    const auto writes = [](const gcn::Resource &r) { return r.written || r.storage; };
+    const auto open = [&](size_t stage) {
+        compute = stage ? commands_.ComputeBetween() : commands_.ComputeBefore();
+        Select(compute, stage ? commands_.encoder_between() : commands_.encoder_before(), stage ? kPatchesSecond : kPatches);
+        // None does, but the next one could look at it.
+        const std::vector<gcn::Resource> &all = stages_[stage].program->resources();
+        if (std::any_of(all.begin(), all.end(), writes)) [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+    };
     const auto run = [&](size_t stage, id<MTLComputePipelineState> pipeline, uint32_t threads, uint32_t instance) {
         const gcn::Metal &metal = stages_[stage].program->metal;
         Bind(stages_[stage], bindings_[stage], kCompute, registers);
@@ -1041,7 +1075,9 @@ bool Renderer::PreparePatches(const DrawCall &call, const Registers &registers, 
         const NSUInteger group = std::min<NSUInteger>(64, pipeline.maxTotalThreadsPerThreadgroup);
         [compute dispatchThreads:MTLSizeMake(threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
     };
+    open(0);
     for (uint32_t i = 0; i < call.instances; i++) run(0, vertices, patches_.count * numbers.corners, i);
+    open(1);
     for (uint32_t i = 0; i < call.instances; i++) run(1, control, patches_.count, i);
     counts_.patches += patches_.count * call.instances;
     return true;
@@ -1175,21 +1211,25 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
         commands_.Name([NSString stringWithFormat:@"programs from 0x%llx on", stage.program->address]);
     if (commands_.timed()) commands_.Name([NSString stringWithFormat:@"program 0x%llx", stage.program->address]);
     commands_.Dispatches(stage.program->address);
-    Select(compute, commands_.encoder(), true);
+    Select(compute, commands_.encoder(), kDispatches);
     if (bound_->pipeline != pipeline) [compute setComputePipelineState:pipeline];
     bound_->pipeline = pipeline;
     const uint64_t groups = call.indirect ? 0 : uint64_t(call.groups[0]) * call.groups[1] * call.groups[2];
     due_ = false;
+    ordered_ = true;
+    order_.Begin();
     Bind(stage, bindings_[0], kCompute, registers);
     if (call.indirect) Uses(call.indirect, 12);
     if (std::exchange(due_, false)) {
         commands_.Settle();
         compute = commands_.Compute();
-        Select(compute, commands_.encoder(), true);
+        Select(compute, commands_.encoder(), kDispatches);
         [compute setComputePipelineState:pipeline];
         bound_->pipeline = pipeline;
+        order_.Begin();
         Bind(stage, bindings_[0], kCompute, registers);
     }
+    ordered_ = false;
     if (large) BindWorld(stage, scaling, large);
     if (tile_.to) MoveTile(stage, write);
     const uint32_t *size = stage.program->state.threads;
@@ -1197,8 +1237,12 @@ void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
     if (call.indirect) {
         const GuestBuffers::Place place = guest_.At(call.indirect, 12);
         if (!place.buffer) return void(LeaveOut("indirect dispatch"));
+        order_.Memory(call.indirect & ~3ull, 12, false);
+        KeepApart(compute);
         [compute dispatchThreadgroupsWithIndirectBuffer:place.buffer indirectBufferOffset:place.offset threadsPerThreadgroup:each];
     } else {
+        if (tile_.to) order_.Unknown(); // its small texture is no picture of the game
+        KeepApart(compute);
         [compute dispatchThreadgroups:MTLSizeMake(call.groups[0], call.groups[1], call.groups[2]) threadsPerThreadgroup:each];
     }
     ShaderLibrary::Move move;
@@ -1274,11 +1318,17 @@ void Renderer::OnCopy(Queue &, const Copy &copy) {
         words = pipelines_.CopyWords();
     if (words) {
         id<MTLComputeCommandEncoder> compute = commands_.Compute();
-        Select(compute, commands_.encoder(), true);
+        Select(compute, commands_.encoder(), kDispatches);
         if (bound_->pipeline != words) [compute setComputePipelineState:words];
         bound_->pipeline = words;
         SetBuffer(kCompute, 0, from.buffer, from.offset);
         SetBuffer(kCompute, 1, to.buffer, to.offset);
+        order_.Begin();
+        if (copy.from == Copy::kMemory) order_.Memory(copy.source, copy.bytes, false);
+        if (copy.to == Copy::kMemory) order_.Memory(copy.target, copy.bytes, true);
+        if (copy.from == Copy::kSharedData) order_.SharedData(copy.source, copy.bytes, false);
+        if (copy.to == Copy::kSharedData) order_.SharedData(copy.target, copy.bytes, true);
+        KeepApart(compute);
         [compute dispatchThreads:MTLSizeMake(copy.bytes / 4, 1, 1) threadsPerThreadgroup:MTLSizeMake(16, 1, 1)];
     } else {
         [commands_.Blit(@"copies of memory") copyFromBuffer:from.buffer

@@ -183,6 +183,11 @@ class TextureStore {
     bool Untouched(Picture &picture);
     void Happened(uint64_t address, uint64_t end); // to the memory or a picture in it: number_ goes up
     bool Pending(uint64_t number); // the graphics chip may still have to write what the processor would read
+    // The open pair writes it. What a pair before it writes is there for all of this one: Metal sees to that.
+    bool Unsent(uint64_t number) const {
+        if (encoded_.empty() || encoded_.back().first != commands_.pair()) return false;
+        return number > (encoded_.size() > 1 ? encoded_[encoded_.size() - 2].second : finished_);
+    }
     void WaitFor(const Picture &picture);
     void NoteDone();
     void Count(Picture &picture); // after its textures changed
@@ -200,7 +205,7 @@ class TextureStore {
     struct LevelAndLayer {
         uint32_t level, layer;
     };
-    bool UploadOnChip(Picture &picture, const std::vector<LevelAndLayer> &parts, bool pending);
+    bool UploadOnChip(Picture &picture, const std::vector<LevelAndLayer> &parts, bool unsent, bool pending);
     void CopyPart(Picture &from, uint32_t from_level, uint32_t from_layer, Picture &to, uint32_t level, uint32_t layer);
     // What changed in `from` since `to` was copied from it; false: that isn't known, or it is about all.
     bool FindChanges(Picture &from, uint32_t from_level, uint32_t from_layer, Picture &to, uint32_t level, uint32_t layer,

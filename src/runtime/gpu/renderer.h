@@ -6,6 +6,7 @@
 #include "commands.h"
 #include "draw_state.h"
 #include "flicker.h"
+#include "job_order.h"
 #include "pipelines.h"
 #include "shader_stage.h"
 #include "submissions.h"
@@ -67,7 +68,7 @@ class Renderer final : public CommandSink {
     bool Show(uint64_t address, uint32_t format, id<MTLTexture> to);
 
     struct Counts {
-        uint32_t draws = 0, dispatches = 0, passes = 0, patches = 0, rectangles = 0, copies = 0, waits = 0, unmet = 0;
+        uint32_t draws = 0, dispatches = 0, passes = 0, patches = 0, rectangles = 0, jobs = 0, barriers = 0, copies = 0, waits = 0, unmet = 0;
         double shader_seconds = 0, texture_seconds = 0;
         // Not done, by reason; see kReasons in renderer.mm.
         std::map<const char *, uint32_t> left_out;
@@ -145,10 +146,15 @@ class Renderer final : public CommandSink {
     bool IsOpen(const Attachments &wanted, uint32_t *width, uint32_t *height) const; // the open pass will do
     // Sends off what there is, so that patches can be prepared after it and before what comes now.
     void CommitEarly();
+    void KeepFound();
     // The program at hand uses this memory: notes whether writes that wait have to come first.
+    // Before each dispatch of the encoder Compute(), once order_ knows what it uses.
+    void KeepApart(id<MTLComputeCommandEncoder> compute);
     void Uses(uint64_t address, uint64_t bytes) { due_ |= commands_.Waits(address, bytes); }
     bool WaitsForPatches(const DrawCall &call) const;
-    void Select(id encoder, uint64_t number, bool compute);
+    // The kinds of encoders that are open at the same time; those of the two stages of patches are apart from the rest.
+    enum Open { kPass, kDispatches, kPatches, kPatchesSecond, kOpen };
+    void Select(id encoder, uint64_t number, Open which);
 
     void SetBuffer(Where where, uint32_t slot, id<MTLBuffer> buffer, uint64_t offset);
     void SetBytes(Where where, uint32_t slot, const void *bytes, size_t length);
@@ -204,7 +210,7 @@ class Renderer final : public CommandSink {
     std::unordered_map<std::array<uint32_t, 16>, id<MTLDepthStencilState>, WordsHash> depth_tests_;
 
     __unsafe_unretained id encoder_ = nil; // that `bound_` is about
-    Bound bounds_[2], *bound_ = bounds_;   // of the last render and compute encoder
+    Bound bounds_[kOpen], *bound_ = bounds_; // of the last encoder of each kind
 
     Attachments pass_;
     __unsafe_unretained id<MTLTexture> pass_textures_[9] = {};
@@ -212,6 +218,8 @@ class Renderer final : public CommandSink {
     uint32_t pass_width_ = 0, pass_height_ = 0;
     uint16_t pass_written_ = 0; // bit per colour target, 8: depth
     bool due_ = false;          // see Uses()
+    JobOrder order_;
+    bool ordered_ = false;      // Bind() tells it what it binds
     bool send_ = false;         // enough for a pair: off with it before the next pass
     // Passes that patches were drawn in, by their targets, and the last frame in which.
     static uint64_t KeyOf(const Attachments &a);

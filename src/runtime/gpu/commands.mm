@@ -198,6 +198,7 @@ id<MTLComputeCommandEncoder> Commands::Compute() {
     if (kind_ != kCompute) {
         End();
         MTLComputePassDescriptor *pass = [MTLComputePassDescriptor new];
+        pass.dispatchType = MTLDispatchTypeConcurrent;
         id<MTLCounterSampleBuffer> samples;
         uint32_t first;
         if (TakeSamples(2, &samples, &first)) {
@@ -264,8 +265,9 @@ id<MTLComputeCommandEncoder> Commands::ComputeBefore() {
     if (kind_before_ != kCompute) {
         Ends(true);
         [open_before_ endEncoding];
-        // Patches do not depend on each other; the barrier between their two stages is set by hand.
+        // Neither patches nor the textures that are filled here depend on each other.
         MTLComputePassDescriptor *pass = [MTLComputePassDescriptor new];
+        pass.dispatchType = MTLDispatchTypeConcurrent;
         id<MTLCounterSampleBuffer> samples;
         uint32_t first;
         if (TakeSamples(2, &samples, &first, true)) {
@@ -283,6 +285,34 @@ id<MTLComputeCommandEncoder> Commands::ComputeBefore() {
     return (id<MTLComputeCommandEncoder>)open_before_;
 }
 
+id<MTLComputeCommandEncoder> Commands::ComputeBetween() {
+    if (!open_between_) {
+        between_ = NewBuffer([NSString stringWithFormat:@"between %llu", pair_]);
+        MTLComputePassDescriptor *pass = [MTLComputePassDescriptor new];
+        pass.dispatchType = MTLDispatchTypeConcurrent;
+        id<MTLCounterSampleBuffer> samples;
+        uint32_t first;
+        if (TakeSamples(2, &samples, &first, true)) {
+            pass.sampleBufferAttachments[0].sampleBuffer = samples;
+            pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = first;
+            pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = first + 1;
+        }
+        open_between_ = [between_ computeCommandEncoderWithDescriptor:pass];
+        if (samples && !taken_) sampled_.back().encoder = open_between_;
+        traced_between_ = std::exchange(taken_, nullptr);
+        open_between_.label = @"patches, second program";
+        encoder_between_ = ++encoders_;
+    }
+    return (id<MTLComputeCommandEncoder>)open_between_;
+}
+
+void Commands::EndBetween() {
+    if (!open_between_) return;
+    if (ChipTrace::Part *part = std::exchange(traced_between_, nullptr)) trace_.Name(part, open_between_.label);
+    [open_between_ endEncoding];
+    open_between_ = nil;
+}
+
 void Commands::Commit() {
     @autoreleasepool {
         Settle();
@@ -291,7 +321,10 @@ void Commands::Commit() {
         [open_before_ endEncoding];
         open_before_ = nil;
         kind_before_ = kNone;
+        EndBetween();
         if (used_before_) Send(before_, false); // else the next pair takes it
+        if (between_) Send(between_, false);
+        between_ = nil;
         Send(main_, true);
         last_ = main_;
         // Metal lets a pass that writes to a buffer wait for all that read it, so that pairs do not

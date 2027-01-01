@@ -65,8 +65,9 @@ class GuestBuffers {
 };
 
 // Two command buffers are open at any time: work goes into the second one, and what can be done
-// before all of that (filling new textures, the first stages of patches) into the first, so that it
-// does not interrupt a render pass.
+// before all of that (filling new textures, the first stage of patches) into the first, so that it
+// does not interrupt a render pass. The second stage of patches has one between them: so all of the
+// first stages run side by side, then all of the second ones, and not one little job after the other.
 class Commands {
   public:
     explicit Commands(id<MTLDevice> device);
@@ -74,6 +75,7 @@ class Commands {
 
     // `what`: for the times of the parts of a frame in the log. A pass with several goes by all of them.
     id<MTLBlitCommandEncoder> Blit(NSString *what);
+    // Its dispatches run side by side: whoever adds one that needs another sets a barrier, see job_order.h.
     id<MTLComputeCommandEncoder> Compute();
     id<MTLRenderCommandEncoder> Render(MTLRenderPassDescriptor *pass, NSString *name);
     void End();                     // of the open pass
@@ -84,7 +86,9 @@ class Commands {
     bool Waits(uint64_t address, uint64_t bytes) const;
     void Settle() { if (!waiting_.empty()) Blit(@"writes to memory"); }
     id<MTLBlitCommandEncoder> BlitBefore();
+    // What goes into one of these two runs side by side: no job may need another one of the same encoder.
     id<MTLComputeCommandEncoder> ComputeBefore();
+    id<MTLComputeCommandEncoder> ComputeBetween(); // after all that is before, still before the second one
     // Nothing is finished in the second one yet, so work in the first may use what anything before
     // the open pass made.
     bool Fresh() const { return !ended_; }
@@ -92,6 +96,7 @@ class Commands {
     uint64_t pair() const { return pair_; }       // number of the open command buffers
     uint64_t encoder() const { return encoder_; } // number of the last encoder, 0 once it has ended
     uint64_t encoder_before() const { return encoder_before_; } // the same of the first one
+    uint64_t encoder_between() const { return encoder_between_; }
     uint32_t ended() const { return ended_; }     // encoders finished in the second one
     bool empty() const { return !used_ && !used_before_ && then_.empty() && waiting_.empty(); } // nothing to commit
     bool idle() const { return done_ + 1 >= pair_; }
@@ -141,6 +146,7 @@ class Commands {
     // To the log: what the chip is at. On any thread.
     void Trace(const char *why) { trace_.Report(why); }
     bool computes() const { return kind_ == kCompute; } // the open encoder is one for dispatches
+    bool draws() const { return kind_ == kRender; }      // or a pass
     // Since the last call: seconds in which the graphics chip worked on any of it, passes, errors.
     struct Use {
         double seconds = 0;
@@ -195,8 +201,8 @@ class Commands {
 
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
-    id<MTLCommandBuffer> before_, main_;
-    id<MTLCommandEncoder> open_, open_before_;
+    id<MTLCommandBuffer> before_, between_, main_; // between_: nil until something needs it
+    id<MTLCommandEncoder> open_, open_before_, open_between_;
     enum Kind { kNone, kBlit, kCompute, kRender } kind_ = kNone, kind_before_ = kNone;
     bool diagnose_ = false, timed_ = false;
     bool used_ = false, used_before_ = false; // the open pair has something in it
@@ -212,13 +218,14 @@ class Commands {
     // Says of an encoder that was just made which samples it got, and of one that ends what it was.
     void Opened(id<MTLCommandEncoder> encoder, id<MTLCounterSampleBuffer> samples, bool before);
     void Ends(bool before);
+    void EndBetween();
     ChipTrace trace_;
-    ChipTrace::Part *taken_ = nullptr, *traced_ = nullptr, *traced_before_ = nullptr;
+    ChipTrace::Part *taken_ = nullptr, *traced_ = nullptr, *traced_before_ = nullptr, *traced_between_ = nullptr;
     std::vector<Samples> samples_;
     std::vector<Sampled> sampled_;
     MTLTimestamp processor_start_ = 0, graphics_start_ = 0;
     uint32_t ended_ = 0;
-    uint64_t pair_ = 0, encoder_ = 0, encoder_before_ = 0, encoders_ = 0;
+    uint64_t pair_ = 0, encoder_ = 0, encoder_before_ = 0, encoder_between_ = 0, encoders_ = 0;
     std::atomic<uint64_t> done_{0};
     std::atomic<uint32_t> running_{0}; // command buffers whose handler has not returned
     std::vector<std::function<void()>> then_;
