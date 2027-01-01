@@ -13,8 +13,8 @@
 
 > [!WARNING]
 > **This is still early work in progress.** The game starts, and the menus and the first race can be
-> played, but the race does not hold a steady 30 fps yet. Expect low frame rates, heat, wrong
-> pictures and crashes. How far the career can be played has not been tested, so don't count on your
+> played. The race runs close to 30 fps, but it can still freeze for good. Expect freezes, heat,
+> wrong pictures and crashes. How far the career can be played has not been tested, so don't count on your
 > saves.
 
 ## About
@@ -79,11 +79,15 @@ Only one device has ever been tested with this project:
 | --- | --- | --- | --- |
 | iPhone 17 | A19 | 8 GB | 27.2.1 |
 
-The menus run at 30 fps there and the first race at 18 to 30.
+The menus run at 30 fps there and the first race close to it, drawn at 960x540 with
+Texture Quality on Medium.
 
 ## Known issues
 
-- The race is not at a steady 30 fps, and the phone gets hot.
+- The graphics chip can hang during a race. The picture freezes, for a moment or for good; quit the game
+  and start it again. The cause is not known yet.
+- Parts of the screen can flicker black during a race.
+- The race can drop below 30 fps, and the phone gets warm.
 - Grass and trees can stand in the road. Players know this from the PC version as well.
 
 ## Features
@@ -101,10 +105,19 @@ The menus run at 30 fps there and the first race at 18 to 30.
 - An FPS counter and a performance overlay
 - An in-game menu that changes most of these while you play
 
+**Controls**
+- Remap Controls for driving, in the launcher and while you play
+- Rumble with its strength, and a deadzone for each stick
+- Xbox or PlayStation buttons in the game, to match the controller
+
+**Profiles**
+- Each with its own save, play time and controls, with cash and Reputation Level on the home screen
+- Export and import, to keep a copy or to move to another device
+
 **Also:** the launcher can be used with a controller and shows Xbox or PlayStation icons to match it,
 and there is a log with levels.
 
-Performance presets, cheats, remappable controls and profiles are planned.
+Performance presets and cheats are planned.
 
 ## Building your own IPA
 
