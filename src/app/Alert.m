@@ -13,6 +13,8 @@
 
 @interface HeatPadAlert : UIViewController
 - (instancetype)initWithTitle:(NSString *)title message:(NSString *)message choices:(NSArray<HeatAlertChoice *> *)choices;
+@property(nonatomic, copy) NSString *preferred;
+@property(nonatomic, copy) NSAttributedString *attributedMessage;
 @end
 
 @implementation HeatPadAlert {
@@ -34,7 +36,7 @@
 - (UIButton *)button:(HeatAlertChoice *)choice {
     UIButton *button = HeatButton(choice.title, NO);
     if (choice.style == UIAlertActionStyleDestructive) [button setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
-    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
+    button.backgroundColor = [choice.title isEqualToString:_preferred] ? HeatAccent() : [UIColor colorWithWhite:1 alpha:0.14];
     button.layer.cornerRadius = 22;
     [button.heightAnchor constraintEqualToConstant:44].active = YES;
     void (^handler)(void) = choice.handler;
@@ -54,6 +56,10 @@
     UILabel *title = HeatBody(self.title), *message = HeatBody(_message);
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     message.textColor = [UIColor colorWithWhite:1 alpha:0.8];
+    if (_attributedMessage) {
+        message.attributedText = _attributedMessage;
+        message.accessibilityLabel = _message;
+    }
 
     UIStackView *buttons = [UIStackView new];
     buttons.spacing = 10;
@@ -101,6 +107,12 @@
         [all.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-36],
     ]];
 }
+
+// Over the game: turned as it is.
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    UIViewController *under = self.presentingViewController;
+    return under ? under.supportedInterfaceOrientations : super.supportedInterfaceOrientations;
+}
 @end
 
 @implementation HeatAlert {
@@ -126,13 +138,20 @@
 }
 
 - (UIViewController *)controller {
-    if (HeatPadConnected()) return [[HeatPadAlert alloc] initWithTitle:_title message:_message choices:_choices];
+    if (HeatPadConnected() || _attributedMessage) {
+        HeatPadAlert *ours = [[HeatPadAlert alloc] initWithTitle:_title message:_message choices:_choices];
+        ours.preferred = _preferred;
+        ours.attributedMessage = _attributedMessage;
+        return ours;
+    }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:_title message:_message
                                                             preferredStyle:UIAlertControllerStyleAlert];
     for (HeatAlertChoice *choice in _choices) {
         void (^handler)(void) = choice.handler;
-        [alert addAction:[UIAlertAction actionWithTitle:choice.title style:choice.style
-                                                handler:^(UIAlertAction *action) { if (handler) handler(); }]];
+        UIAlertAction *action = [UIAlertAction actionWithTitle:choice.title style:choice.style
+                                                       handler:^(UIAlertAction *tapped) { if (handler) handler(); }];
+        [alert addAction:action];
+        if ([choice.title isEqualToString:_preferred]) alert.preferredAction = action;
     }
     return alert;
 }

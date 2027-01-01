@@ -7,6 +7,7 @@
 #import "Overlay.h"
 #import "PadNav.h"
 #import "PlayHistory.h"
+#import "Remap.h"
 #import "Store.h"
 #import "Theme.h"
 #include "../runtime/core/log.h"
@@ -89,7 +90,8 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
     BOOL _heatDismissed;
     UIViewController *_question; // what the game asks, with buttons
     UIView *_message;            // or without
-    HeatPadNav *_pad;            // for a question
+    HeatPadNav *_pad;            // for a question, and for Remap Controls
+    UIViewController *_remap;
     id<NSObject> _heatChanges;
     BOOL _quitting;
 }
@@ -111,6 +113,10 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
     // On the PS4 its job threads own their cores. Here each look for work costs power, and the renderer its core.
     HeatGameSetJobWait(20);
     HeatApplyPacing();
+    HeatApplyControls();
+    HeatApplyRumble();
+    HeatApplyDeadzones();
+    HeatPadKeepIcon(self, ^{ HeatApplyButtonIcons(); });
     UIView *screen = HeatScreenView();
     screen.hidden = NO;
     screen.frame = self.view.bounds;
@@ -169,7 +175,7 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
     if (_startContent && !_startLeaves && link.timestamp - _startedAt >= kFade + kStartMessage) [self hideStartMessage];
     if (_start && frames) [self showGame];
 
-    if (QuitIsHeld()) {
+    if (QuitIsHeld() && !_remap) {
         if (!_quitNotice) {
             _heldSince = link.timestamp;
             [self showQuitNotice];
@@ -209,7 +215,38 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
         HeatApplyGeometry();
     } else if ([what isEqualToString:HeatReflectionsSetting]) {
         HeatApplyReflections();
+    } else if ([what isEqualToString:@"remap"]) {
+        [self showRemap];
+    } else if ([what isEqualToString:@"rumble"]) {
+        HeatApplyRumble();
+    } else if ([what isEqualToString:@"deadzones"]) {
+        HeatApplyDeadzones();
     }
+}
+
+// The launcher's sheet, over the game, which runs on. Meanwhile the controller is the app's.
+- (void)showRemap {
+    if (_quitting || self.presentedViewController) return;
+    __weak HeatGame *me = self;
+    _remap = HeatRemapSheet(^{ [me remapClosed]; });
+    [self takePad];
+    [self presentViewController:_remap animated:YES completion:nil];
+}
+
+- (void)remapClosed {
+    _remap = nil;
+    if (!_question) [self givePadBack];
+}
+
+- (void)takePad {
+    HeatGivePadsToApp(YES);
+    if (!_pad) _pad = [[HeatPadNav alloc] initWithRoot:self];
+    [_pad start];
+}
+
+- (void)givePadBack {
+    [_pad stop];
+    HeatGivePadsToApp(NO);
 }
 
 #pragma mark - The load screen and the start message
@@ -355,6 +392,7 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
     [NSNotificationCenter.defaultCenter removeObserver:_heatChanges];
     [self ask:nil];
     [self closeAsk];
+    [self closeRemap];
     [_overlay stop];
     _menu.available = NO;
     _startGame = nil;
@@ -390,7 +428,7 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
         UIViewController *before = _question;
         _question = nil;
         [before dismissViewControllerAnimated:NO completion:nil];
-        [self stopAsking];
+        if (!_remap) [self givePadBack];
     }
     if (!question) return;
     if (!question.buttons.count) {
@@ -419,20 +457,19 @@ static UIStackView *Under(NSArray<UIView *> *views, CGFloat spacing) {
         }];
     }];
     _question = alert.controller;
-    HeatGivePadsToApp(YES);
-    if (!_pad) _pad = [[HeatPadNav alloc] initWithRoot:self];
-    [_pad start];
+    [self takePad];
+    [self closeRemap];
     [self presentViewController:_question animated:YES completion:nil];
 }
 
 - (void)answered {
     _question = nil;
-    [self stopAsking];
+    if (!_remap) [self givePadBack];
 }
 
-- (void)stopAsking {
-    [_pad stop];
-    HeatGivePadsToApp(NO);
+- (void)closeRemap {
+    if (_remap) [self dismissViewControllerAnimated:NO completion:nil];
+    _remap = nil;
 }
 
 #pragma mark - Messages

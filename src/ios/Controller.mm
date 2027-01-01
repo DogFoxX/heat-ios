@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include "../runtime/core/log.h"
+#include "../runtime/system/stick.h"
 #include "../runtime/system/system.h"
 
 #include <algorithm>
@@ -20,6 +21,7 @@ namespace {
 std::mutex lock;
 Controller now;
 enum { kGame, kApp, kGameOnceLetGo } owner = kGame;
+float left_zone = -1, right_zone = -1, strength = 1;
 } // namespace
 
 // Changes as they happen, on a queue of their own: the game reads the newest state, not one from the
@@ -40,6 +42,11 @@ static uint8_t ToByte(float value) { return uint8_t(std::clamp(lroundf(value * 2
 
 static void Read(void) {
     Controller read;
+    float left, right;
+    {
+        std::lock_guard hold(lock);
+        left = left_zone, right = right_zone;
+    }
     if (GCExtendedGamepad *pad = First().extendedGamepad) {
         const struct {
             GCControllerButtonInput *button;
@@ -57,9 +64,8 @@ static void Read(void) {
         read.l2 = ToByte(pad.leftTrigger.value), read.r2 = ToByte(pad.rightTrigger.value);
         if (read.l2 > 30) read.buttons |= Controller::kL2;
         if (read.r2 > 30) read.buttons |= Controller::kR2;
-        const auto axis = [](float value) { return ToByte((value + 1) / 2); }; // the middle is 128
-        read.left_x = axis(pad.leftThumbstick.xAxis.value), read.left_y = axis(-pad.leftThumbstick.yAxis.value);
-        read.right_x = axis(pad.rightThumbstick.xAxis.value), read.right_y = axis(-pad.rightThumbstick.yAxis.value);
+        console::ReadStick(pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value, left, &read.left_x, &read.left_y);
+        console::ReadStick(pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value, right, &read.right_x, &read.right_y);
     }
     std::lock_guard hold(lock);
     now = read;
@@ -70,6 +76,14 @@ void HeatGivePadsToApp(BOOL app) {
     {
         std::lock_guard hold(lock);
         owner = app ? kApp : kGameOnceLetGo;
+    }
+    dispatch_async(Queue(), ^{ Read(); });
+}
+
+void HeatSetDeadzones(float left, float right) {
+    {
+        std::lock_guard hold(lock);
+        left_zone = left, right_zone = right;
     }
     dispatch_async(Queue(), ^{ Read(); });
 }
@@ -172,10 +186,12 @@ static void Rumble(void) {
     static CFTimeInterval again;
     static int tries;
     uint16_t want;
+    float scale;
     {
         std::lock_guard hold(lock);
-        want = wanted, queued = false;
+        want = wanted, queued = false, scale = strength;
     }
+    if (scale <= 0) want = 0;
     GCController *controller = First();
     if (!controller.haptics) return;
     if (!all) all = [NSMapTable weakToStrongObjectsMapTable];
@@ -199,9 +215,18 @@ static void Rumble(void) {
         [all setObject:motors forKey:controller];
     }
     // The game asks for speeds. How strong Core Haptics' intensity feels grows about with its square.
-    const float large = std::sqrt(float(want >> 8) / 255), small = std::sqrt(float(want & 0xFF) / 255);
+    const auto level = [scale](int speed) { return std::sqrt(std::min(1.f, float(speed) / 255 * scale)); };
+    const float large = level(want >> 8), small = level(want & 0xFF);
     if (motors.count == 2) [motors[0] setLevel:large], [motors[1] setLevel:small];
     else [motors[0] setLevel:std::max(large, small)];
+}
+
+void HeatSetRumble(float value) {
+    {
+        std::lock_guard hold(lock);
+        strength = value;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ Rumble(); }); // what runs now too
 }
 
 void HeatStartController(void) {

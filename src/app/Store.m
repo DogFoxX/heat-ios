@@ -1,4 +1,8 @@
 #import "Store.h"
+#import "Controller.h"
+#import "PadNav.h"
+#import "Profiles.h"
+#import "Remap.h"
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #import <UIKit/UIKit.h>
@@ -30,6 +34,11 @@ NSString *const HeatOverlayOpacitySetting = @"overlayOpacity";
 NSString *const HeatOverlayPlaceSetting = @"overlayPlace";
 NSString *const HeatHiddenMetricsSetting = @"hiddenOverlayMetrics";
 
+NSString *const HeatRumbleSetting = @"rumble";
+NSString *const HeatRumbleStrengthSetting = @"rumbleStrength";
+NSString *const HeatLeftDeadzoneSetting = @"leftStickDeadzone";
+NSString *const HeatRightDeadzoneSetting = @"rightStickDeadzone";
+
 static NSArray<NSString *> *Steps(int from, int to) {
     NSMutableArray<NSString *> *values = [NSMutableArray array];
     for (int value = from; value <= to; value += 5) [values addObject:@(value).stringValue];
@@ -38,8 +47,11 @@ static NSArray<NSString *> *Steps(int from, int to) {
 
 static NSDictionary<NSString *, NSArray<NSString *> *> *All(void) {
     static NSDictionary *all;
-    if (!all)
-        all = @{HeatLogLevelSetting: @[@"off", @"normal", @"debug"],
+    if (!all) {
+        NSMutableArray<NSString *> *strengths = [NSMutableArray array];
+        for (int halves = 0; halves <= 32; halves++) [strengths addObject:HeatRumbleStrengthText(halves)];
+        NSArray<NSString *> *zones = [@[@"default", @"off"] arrayByAddingObjectsFromArray:Steps(5, 50)];
+        NSMutableDictionary *every = [@{HeatLogLevelSetting: @[@"off", @"normal", @"debug"],
                 HeatRenderScaleSetting: Steps(25, 200),
                 HeatTextureQualitySetting: @[@"normal", @"medium"],
                 HeatAntiAliasingSetting: @[@"off", @"fxaa", @"taa", @"smaa"],
@@ -56,7 +68,14 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *All(void) {
                 HeatFpsCounterSetting: @[@"off", @"on"],
                 HeatOverlaySetting: @[@"off", @"minimal", @"detailed", @"custom"],
                 HeatOverlayCornerSetting: @[@"left", @"right"],
-                HeatOverlayOpacitySetting: Steps(5, 100)};
+                HeatOverlayOpacitySetting: Steps(5, 100),
+                HeatRumbleSetting: @[@"off", @"on"],
+                HeatRumbleStrengthSetting: strengths,
+                HeatLeftDeadzoneSetting: zones,
+                HeatRightDeadzoneSetting: zones} mutableCopy];
+        [every addEntriesFromDictionary:HeatControlValues()];
+        all = every;
+    }
     return all;
 }
 
@@ -94,10 +113,49 @@ static NSDictionary<NSString *, NSString *> *Defaults(void) {
     return defaults;
 }
 
+// Those each profile has of its own: Game, Controls and Cheats. One that comes goes in here and into All(), and
+// needs nothing else.
+static NSDictionary<NSString *, NSString *> *ProfileDefaults(void) {
+    static NSDictionary *defaults;
+    if (!defaults) {
+        NSMutableDictionary *every = [@{HeatRumbleSetting: @"on",
+                                        HeatRumbleStrengthSetting: @"1",
+                                        HeatLeftDeadzoneSetting: @"default",
+                                        HeatRightDeadzoneSetting: @"default"} mutableCopy];
+        [every addEntriesFromDictionary:HeatControlDefaults()];
+        defaults = every;
+    }
+    return defaults;
+}
+
 static BOOL Allowed(NSString *name, id value) {
-    if (![value isKindOfClass:NSString.class] || !Defaults()[name]) return NO;
+    if (![value isKindOfClass:NSString.class] || (!Defaults()[name] && !ProfileDefaults()[name])) return NO;
     NSArray<NSString *> *values = HeatSettingValues(name);
     return !values || [values containsObject:value];
+}
+
+typedef NSMutableDictionary<NSString *, NSString *> HeatValues;
+
+static void Write(NSString *file, HeatValues *settings) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:settings options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
+                                                     error:nil];
+    NSError *error = nil;
+    if (![data writeToFile:file options:NSDataWritingAtomic error:&error])
+        HeatLog("settings", "not saved: %s", error.localizedDescription.UTF8String);
+}
+
+// All of a file's; what isn't in it or not allowed is at its default. Written if it isn't there.
+static HeatValues *Read(NSString *file, NSDictionary<NSString *, NSString *> *defaults) {
+    HeatValues *settings = [defaults mutableCopy];
+    NSData *data = [NSData dataWithContentsOfFile:file];
+    id saved = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if ([saved isKindOfClass:NSDictionary.class]) {
+        for (NSString *name in defaults)
+            if (Allowed(name, saved[name])) settings[name] = saved[name];
+    } else {
+        Write(file, settings);
+    }
+    return settings;
 }
 
 static NSString *File(void) {
@@ -105,39 +163,42 @@ static NSString *File(void) {
         stringByAppendingPathComponent:@"settings.json"];
 }
 
-static void Write(NSDictionary<NSString *, NSString *> *settings) {
-    NSData *data = [NSJSONSerialization dataWithJSONObject:settings options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
-                                                     error:nil];
-    NSError *error = nil;
-    if (![data writeToFile:File() options:NSDataWritingAtomic error:&error])
-        HeatLog("settings", "not saved: %s", error.localizedDescription.UTF8String);
-}
-
-// All of them; main thread.
-static NSMutableDictionary<NSString *, NSString *> *Settings(void) {
-    static NSMutableDictionary<NSString *, NSString *> *settings;
-    if (settings) return settings;
-    settings = [Defaults() mutableCopy];
-    NSData *data = [NSData dataWithContentsOfFile:File()];
-    id saved = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if ([saved isKindOfClass:NSDictionary.class]) {
-        for (NSString *name in Defaults())
-            if (Allowed(name, saved[name])) settings[name] = saved[name];
-    } else {
-        Write(settings);
-    }
+// Those for everybody; main thread, as the next.
+static HeatValues *Shared(void) {
+    static HeatValues *settings;
+    if (!settings) settings = Read(File(), Defaults());
     return settings;
 }
 
-NSArray<NSString *> *HeatSettingValues(NSString *name) { return All()[name]; }
-
-NSString *HeatSetting(NSString *name) { return Settings()[name]; }
-
-void HeatMoveSetting(NSString *name, NSString *value) {
-    if (Allowed(name, value)) Settings()[name] = value;
+// Those of the profile that plays, in its folder. Without a profile they are at their defaults and not kept.
+static NSString *own_file;
+static HeatValues *Own(void) {
+    static HeatValues *settings;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:HeatProfileChanged object:nil queue:nil usingBlock:^(NSNotification *note) { settings = nil; }];
+    });
+    if (settings) return settings;
+    own_file = [HeatActiveProfile().folder stringByAppendingPathComponent:@"settings.json"];
+    settings = own_file ? Read(own_file, ProfileDefaults()) : [ProfileDefaults() mutableCopy];
+    return settings;
 }
 
-void HeatSaveSettings(void) { Write(Settings()); }
+static HeatValues *HolderOf(NSString *name) { return ProfileDefaults()[name] ? Own() : Shared(); }
+
+NSArray<NSString *> *HeatSettingValues(NSString *name) { return All()[name]; }
+
+NSString *HeatSetting(NSString *name) { return HolderOf(name)[name]; }
+
+void HeatMoveSetting(NSString *name, NSString *value) {
+    if (Allowed(name, value)) HolderOf(name)[name] = value;
+}
+
+void HeatSaveSettings(void) {
+    Write(File(), Shared());
+    HeatValues *own = Own();
+    if (own_file) Write(own_file, own);
+}
 
 void HeatSetSetting(NSString *name, NSString *value) {
     if (!Allowed(name, value) || [value isEqualToString:HeatSetting(name)]) return;
@@ -147,12 +208,39 @@ void HeatSetSetting(NSString *name, NSString *value) {
 }
 
 void HeatResetSettings(void) {
-    [Settings() setDictionary:Defaults()];
+    [Shared() setDictionary:Defaults()];
+    [Own() setDictionary:ProfileDefaults()];
     HeatSaveSettings();
     HeatLog("settings", "all back to their defaults");
 }
 
 #pragma mark - What follows from them
+
+NSString *HeatRumbleStrengthText(int halves) { return [NSString stringWithFormat:@"%g", halves / 2.0]; }
+
+NSString *HeatDeadzoneName(NSString *zone) {
+    return @{@"default": @"Default", @"off": @"Off"}[zone] ?: [zone stringByAppendingString:@"%"];
+}
+
+void HeatApplyRumble(void) {
+    HeatSetRumble(HeatSettingIsOn(HeatRumbleSetting) ? HeatSetting(HeatRumbleStrengthSetting).floatValue : 0);
+}
+
+void HeatApplyDeadzones(void) {
+    float (^zone)(NSString *) = ^(NSString *setting) {
+        return [HeatSetting(setting) isEqualToString:@"default"] ? -1.f : HeatSetting(setting).floatValue / 100; // "off": 0
+    };
+    HeatSetDeadzones(zone(HeatLeftDeadzoneSetting), zone(HeatRightDeadzoneSetting));
+}
+
+void HeatApplyButtonIcons(void) {
+    static NSData *xbox;
+    if (!xbox) {
+        xbox = [NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"xbox-buttons" ofType:@"bin"]];
+        if (!xbox) HeatLog("app", "the pictures of Xbox's buttons are missing");
+    }
+    HeatGraphicsSetButtonIcons(HeatPadIsPlayStation() ? NULL : xbox.bytes, xbox.length);
+}
 
 BOOL HeatCanUpscale(void) {
     static BOOL can;

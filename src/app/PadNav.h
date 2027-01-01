@@ -15,6 +15,11 @@ typedef NS_ENUM(NSInteger, HeatPadKey) { HeatPadA = 1, HeatPadB, HeatPadX, HeatP
                                           HeatPadKeyView, HeatPadKeyMenu };
 UIImage *HeatPadIcon(HeatPadKey key, CGFloat size); // the connected controller's glyph, white; `size` as a font's; nil: it has none
 NSString *HeatPadTitle(HeatPadKey key);             // of View and Menu: what the connected controller calls them
+NSString *HeatPadName(void);                        // the connected controller's; nil: there is none
+BOOL HeatPadIsPlayStation(void);
+// By the names that the settings have for the controls (runtime/game/controls.h): "cross", "stick-up".
+UIImage *HeatControlIcon(NSString *control, CGFloat size);
+NSString *HeatControlTitle(NSString *control); // as the connected controller calls it: "A", "Cross"
 
 @interface UIView (HeatPad)
 @property(nonatomic) HeatPadKey padKey; // a button: pressed with this one, wherever the outline is
@@ -25,6 +30,11 @@ NSString *HeatPadTitle(HeatPadKey key);             // of View and Menu: what th
 // as their padKey. The one for Y only shows while the outline is there.
 @property(nonatomic) BOOL padCard;
 @property(nonatomic) BOOL padTop; // a scroll view: what the outline goes to is always scrolled to its top
+@end
+
+// A view controller over the app that reads the controller itself ("Press a button", Remap.mm): while it is in front
+// the outline stays away and no button does anything.
+@protocol HeatPadOwnInput <NSObject>
 @end
 
 // A button whose menu a controller can use too. With one, it gets a list of our own: nothing can

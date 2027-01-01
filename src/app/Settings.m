@@ -6,10 +6,12 @@
 #import "Import.h"
 #import "AppLog.h"
 #import "PadNav.h"
+#import "Remap.h"
 #import "Rows.h"
 #import "Sheet.h"
 #import "Store.h"
 #import "Theme.h"
+#import <GameController/GameController.h>
 #include "../runtime/core/log.h"
 #include "../runtime/gpu/prebuild.h"
 
@@ -68,6 +70,7 @@ typedef NS_ENUM(NSInteger, HeatTab) { kDisplay, kPerformance, kGame, kControls, 
     HeatPager *_pager;
     NSArray<UIScrollView *> *_pages; // one for each tab, scrolling up and down
     BOOL _dlcOpen;
+    UILabel *_padName; // in Controls
 }
 
 static NSInteger g_tab; // it opens at the tab that was open last
@@ -158,22 +161,27 @@ static NSInteger g_tab; // it opens at the tab that was open last
     for (UIView *page in _pages) [page.widthAnchor constraintEqualToAnchor:frame.widthAnchor].active = YES;
 
     [self fillDisplay];
+    [self fillControls];
     [self fillSystem];
     [self showCurrentTab];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(padChanged) name:HeatPadChanged object:nil];
+    for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification, GCControllerDidBecomeCurrentNotification])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(otherPad) name:name object:nil];
 }
 
 #pragma mark - The pages
 
 - (void)askForDefaults {
     HeatAlert *alert = [[HeatAlert alloc] initWithTitle:@"Reset all settings?"
-                                                message:@"Every tab goes back to its defaults. The game and your saves stay as they are."];
+                                                message:@"Every tab goes back to its defaults. Other profiles keep their Game, Controls and "
+                                                         @"Cheats settings. The game, your profiles and their saves stay as they are."];
     [alert add:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
     __weak HeatSettings *me = self;
     [alert add:@"Reset" style:UIAlertActionStyleDestructive handler:^{
         HeatResetSettings();
         HeatApplyLogLevel();
         [me change:kDisplay];
+        [me change:kControls];
         [me change:kSystem];
     }];
     [self presentViewController:alert.controller animated:YES completion:nil];
@@ -228,6 +236,7 @@ static NSString *Capitalized(NSString *value) { return value.capitalizedString; 
     };
     UIStackView *was = content();
     if (tab == kDisplay) [self fillDisplay];
+    else if (tab == kControls) [self fillControls];
     else [self fillSystem];
     HeatFoldChanges(was, content(), scroll, HeatFlippedNow());
 }
@@ -374,6 +383,38 @@ static UILabel *Fact(NSString *name, NSString *value) {
         NSFontAttributeName: [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: HeatAccent()}]];
     label.attributedText = text;
     return label;
+}
+
+- (void)showPadName {
+    NSString *name = HeatPadName();
+    _padName.attributedText = name ? Fact(@"Connected:", name).attributedText
+                                   : [[NSAttributedString alloc] initWithString:@"Connected: None" attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:16]}];
+}
+
+- (void)fillControls {
+    UIStackView *page = [self emptyPage:kControls], *controller = HeatSection(page, @"Controller");
+    __weak HeatSettings *me = self;
+    _padName = HeatBody(@"");
+    [self showPadName];
+    [controller addArrangedSubview:_padName];
+    [controller addArrangedSubview:HeatDivider()];
+    [controller addArrangedSubview:HeatOpenRow(@"Remap Controls", @"Choose the button for each driving control", ^{
+        if (!me.presentedViewController) [me presentViewController:HeatRemapSheet(nil) animated:YES completion:nil];
+    })];
+    [controller addArrangedSubview:HeatDivider()];
+    const BOOL rumble = HeatSettingIsOn(HeatRumbleSetting);
+    [controller addArrangedSubview:HeatToggle(@"Rumble", nil, rumble, ^(BOOL on) {
+        HeatSetSetting(HeatRumbleSetting, on ? @"on" : @"off");
+        [me change:kControls];
+    })];
+    if (rumble) [controller addArrangedSubview:HeatRumbleSlider(nil)];
+    [controller addArrangedSubview:HeatDivider()];
+    NSArray<NSString *> *zones = HeatSettingValues(HeatLeftDeadzoneSetting);
+    for (NSString *setting in @[HeatLeftDeadzoneSetting, HeatRightDeadzoneSetting]) {
+        NSString *title = setting == HeatLeftDeadzoneSetting ? @"Left stick deadzone" : @"Right stick deadzone";
+        [controller addArrangedSubview:HeatDropdown(title, zones, Names(zones, HeatDeadzoneName), HeatSetting(setting), nil,
+                                                    ^(NSString *value) { HeatSetSetting(setting, value); })];
+    }
 }
 
 static UIStackView *Pair(UIView *over, UIView *under) {
@@ -530,6 +571,10 @@ static uint64_t BytesIn(NSString *folder) {
 
 - (void)padChanged {
     for (UIView *key in _tabKeys) key.hidden = !HeatPadConnected();
+}
+
+- (void)otherPad {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self showPadName]; });
 }
 
 - (void)tabTapped:(UIButton *)tab { [self selectTab:tab.tag]; }

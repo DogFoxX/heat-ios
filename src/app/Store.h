@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 
-// The app's settings, in Documents/settings.json. These are the ones for everybody who plays on this
-// phone; what a profile has of its own (Game, Controls, Cheats) will be kept with the profile.
+// The app's settings. Display, Performance and System are for everybody who plays on this phone, in
+// Documents/settings.json; Game, Controls and Cheats are the profile's, in settings.json in its folder.
 //
 // As in ProStreet: the file has every setting, also those at their defaults, and is written at the first start and
 // with each change; a slider's once it is let go. The launcher only saves, and the game gets them when it
@@ -30,6 +30,13 @@ extern NSString *const HeatOverlayCornerSetting;  // "left", "right"
 extern NSString *const HeatOverlayOpacitySetting; // "5" to "100", in steps of 5
 extern NSString *const HeatOverlayPlaceSetting;   // where it was dragged to, "x y" in points; "": in its corner
 extern NSString *const HeatHiddenMetricsSetting;  // the ones "custom" leaves out, separated by commas
+
+// The profile's:
+extern NSString *const HeatRumbleSetting;         // "off", "on"
+extern NSString *const HeatRumbleStrengthSetting; // "0" to "16" in steps of 0.5; 1: as the game has it
+extern NSString *const HeatLeftDeadzoneSetting;   // "default" (the game's own), "off", "5" to "50" percent
+extern NSString *const HeatRightDeadzoneSetting;
+// What a driving action is on (Remap.h): "control.accelerate" and so on.
 
 NSArray<NSString *> *HeatSettingValues(NSString *name); // in the order they are shown; nil: free
 NSString *HeatSetting(NSString *name);
@@ -61,6 +68,8 @@ extern NSString *const HeatReflectionsHelp;
 NSString *HeatGeometryName(NSString *quality);
 extern NSString *const HeatGeometryHelp;
 NSString *HeatTextureQualityName(NSString *quality);
+NSString *HeatDeadzoneName(NSString *zone);
+NSString *HeatRumbleStrengthText(int halves); // 3: "1.5"
 NSString *HeatTextureQualityHelp(void);
 // Tells the game and the renderer.
 void HeatApplyAntiAliasing(void);
@@ -68,6 +77,9 @@ void HeatApplyAnisotropy(void);
 void HeatApplyReflections(void);
 void HeatApplyGeometry(void);
 void HeatApplyPacing(void);
+void HeatApplyRumble(void);
+void HeatApplyDeadzones(void);
+void HeatApplyButtonIcons(void); // in the game: Xbox's or PlayStation's, by the controller used last
 void HeatStartTextures(void); // when the game starts and before its scale is set
 void HeatEndTextures(void);   // when it has ended
 BOOL HeatCanMatchRefresh(void); // this screen has 120 Hz

@@ -274,6 +274,13 @@ static NSUInteger OverlayNow(void) {
     else if ([_page isEqualToString:@"textures"]) [self buildTextures];
     else if ([_page isEqualToString:@"frames"]) [self buildFrameRate];
     else if ([_page isEqualToString:@"buffer"]) [self buildFrameBuffer];
+    else if ([_page isEqualToString:@"controls"]) {
+        [self back:@"Controls"];
+        [self add:@"Controller" detail:nil mark:kOpens enabled:YES action:^{ [me go:@"controller"]; }];
+    }
+    else if ([_page isEqualToString:@"controller"]) [self buildController];
+    else if ([_page isEqualToString:@"leftZone"]) [self buildDeadzone:@"Left stick deadzone" of:HeatLeftDeadzoneSetting];
+    else if ([_page isEqualToString:@"rightZone"]) [self buildDeadzone:@"Right stick deadzone" of:HeatRightDeadzoneSetting];
     else if ([_page isEqualToString:@"aa"]) [self buildChoice:@"Anti-Aliasing" of:HeatAntiAliasingSetting names:HeatAntiAliasingName];
     else if ([_page isEqualToString:@"aniso"]) [self buildChoice:@"Anisotropic Filtering" of:HeatAnisotropySetting names:HeatAnisotropyName];
     else if ([_page isEqualToString:@"geometry"]) [self buildChoice:@"Geometry Detail" of:HeatGeometrySetting names:HeatGeometryName];
@@ -285,6 +292,8 @@ static NSUInteger OverlayNow(void) {
         [self add:@"Upscaling" detail:target mark:kOpens enabled:HeatCanUpscale() action:^{ [me go:@"upscaling"]; }];
         [self divider];
         [self add:@"Overlay" detail:OverlayNames()[OverlayNow()] mark:kOpens enabled:YES action:^{ [me go:@"overlay"]; }];
+        [self divider];
+        [self add:@"Controls" detail:nil mark:kOpens enabled:YES action:^{ [me go:@"controls"]; }];
         [self divider];
         void (^apply)(NSString *) = _apply;
         UILabel *quit = [self add:@"Quit Game" detail:nil mark:kNoMark enabled:YES action:^{
@@ -313,6 +322,32 @@ static NSUInteger OverlayNow(void) {
             [me set:HeatOverlaySetting to:OverlayModes()[i] apply:@"overlay"];
         }];
     }];
+}
+
+// As the Controls tab's Controller.
+- (void)buildController {
+    [self back:@"Controller" to:@"controls"];
+    __weak HeatGameMenu *me = self;
+    void (^apply)(NSString *) = _apply;
+    [self add:@"Remap Controls" detail:nil mark:kOpens enabled:YES action:^{
+        [me close];
+        apply(@"remap");
+    }];
+    [self add:@"Rumble" toggles:HeatRumbleSetting enabled:YES apply:@"rumble"];
+    if (HeatSettingIsOn(HeatRumbleSetting)) [self addInset:HeatRumbleSlider(^{ apply(@"rumble"); })];
+    [self add:@"Left stick deadzone" detail:HeatDeadzoneName(HeatSetting(HeatLeftDeadzoneSetting)) mark:kOpens enabled:YES
+       action:^{ [me go:@"leftZone"]; }];
+    [self add:@"Right stick deadzone" detail:HeatDeadzoneName(HeatSetting(HeatRightDeadzoneSetting)) mark:kOpens enabled:YES
+       action:^{ [me go:@"rightZone"]; }];
+}
+
+- (void)buildDeadzone:(NSString *)title of:(NSString *)setting {
+    [self back:title to:@"controller"];
+    __weak HeatGameMenu *me = self;
+    for (NSString *zone in HeatSettingValues(setting))
+        [self add:HeatDeadzoneName(zone) detail:nil mark:[zone isEqualToString:HeatSetting(setting)] ? kTicked : kNoMark enabled:YES action:^{
+            [me set:setting to:zone apply:@"deadzones"];
+        }];
 }
 
 - (void)buildGraphics {

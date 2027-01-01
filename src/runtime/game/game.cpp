@@ -7,6 +7,7 @@
 #include "../host/host.h"
 #include "../kernel/game.h"
 #include "../kernel/modules.h"
+#include "controls.h"
 #include "settings.h"
 
 #include <algorithm>
@@ -191,6 +192,7 @@ void ApplyJobWait() {
 void Install() {
     if (strcmp(kernel::game.title_version, "01.07")) return HeatLog("game", "version %s: nothing of it is changed", kernel::game.title_version);
     InstallClock();
+    InstallControls();
 }
 
 void FrameEnds() {

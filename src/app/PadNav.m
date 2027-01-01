@@ -29,7 +29,7 @@ static GCController *CurrentPad(void) {
     return nil;
 }
 
-static BOOL HeatPadIsPlayStation(void) {
+BOOL HeatPadIsPlayStation(void) {
     GCController *c = CurrentPad();
     GCExtendedGamepad *g = c.extendedGamepad;
     if (!g) return NO;
@@ -45,6 +45,11 @@ static NSString *SystemSymbol(HeatPadKey key) {
     NSString *view = pad.buttonOptions.unmappedSfSymbolsName, *menu = pad.buttonMenu.unmappedSfSymbolsName;
     if (view && menu && [view isEqualToString:menu]) return nil; // then they say nothing
     return key == HeatPadKeyView ? view : menu;
+}
+
+NSString *HeatPadName(void) {
+    GCController *pad = CurrentPad();
+    return pad ? pad.vendorName ?: @"Controller" : nil;
 }
 
 NSString *HeatPadTitle(HeatPadKey key) {
@@ -125,6 +130,51 @@ UIImage *HeatPadIcon(HeatPadKey key, CGFloat size) {
         name = [name stringByAppendingString:@".fill"]; // as the others
     UIImage *icon = name ? [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size]] : nil;
     return [icon imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+// The big button in the middle of PlayStation's; Xbox's has View for it.
+static NSString *TouchPadSymbol(void) {
+    GCExtendedGamepad *pad = CurrentPad().extendedGamepad;
+    GCControllerButtonInput *button = [pad isKindOfClass:GCDualSenseGamepad.class]   ? ((GCDualSenseGamepad *)pad).touchpadButton
+                                      : [pad isKindOfClass:GCDualShockGamepad.class] ? ((GCDualShockGamepad *)pad).touchpadButton
+                                                                                     : nil;
+    NSString *name = button.unmappedSfSymbolsName, *filled = [name stringByAppendingString:@".fill"];
+    return filled && [UIImage systemImageNamed:filled] ? filled : name;
+}
+
+UIImage *HeatControlIcon(NSString *control, CGFloat size) {
+    static NSDictionary<NSString *, NSNumber *> *keys;
+    static NSDictionary<NSString *, NSString *> *both, *xbox, *playStation;
+    if (!keys) {
+        keys = @{@"cross": @(HeatPadA), @"circle": @(HeatPadB), @"square": @(HeatPadX), @"triangle": @(HeatPadY),
+                 @"l1": @(HeatPadLB), @"r1": @(HeatPadRB), @"touchpad": @(HeatPadKeyView)};
+        both = @{@"up": @"dpad.up.filled", @"down": @"dpad.down.filled", @"left": @"dpad.left.filled", @"right": @"dpad.right.filled",
+                 @"stick-up": @"r.joystick.tilt.up.fill", @"stick-down": @"r.joystick.tilt.down.fill",
+                 @"stick-left": @"r.joystick.tilt.left.fill", @"stick-right": @"r.joystick.tilt.right.fill"};
+        xbox = @{@"l2": @"lt.button.roundedtop.horizontal.fill", @"r2": @"rt.button.roundedtop.horizontal.fill",
+                 @"l3": @"l.joystick.press.down.fill", @"r3": @"r.joystick.press.down.fill"};
+        playStation = @{@"l2": @"l2.button.roundedtop.horizontal.fill", @"r2": @"r2.button.roundedtop.horizontal.fill",
+                        @"l3": @"l3.button.angledbottom.horizontal.left.fill", @"r3": @"r3.button.angledbottom.horizontal.right.fill"};
+    }
+    const BOOL theirs = HeatPadIsPlayStation();
+    NSString *name = both[control] ?: (theirs ? playStation : xbox)[control];
+    if (theirs && [control isEqualToString:@"touchpad"]) name = TouchPadSymbol();
+    if (!name) return keys[control] ? HeatPadIcon(keys[control].integerValue, size) : nil;
+    UIImage *icon = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size]];
+    return [icon imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+NSString *HeatControlTitle(NSString *control) {
+    static NSDictionary<NSString *, NSArray<NSString *> *> *names; // Xbox's, PlayStation's
+    if (!names)
+        names = @{@"cross": @[@"A", @"Cross"], @"circle": @[@"B", @"Circle"], @"square": @[@"X", @"Square"], @"triangle": @[@"Y", @"Triangle"],
+                  @"l1": @[@"LB", @"L1"], @"r1": @[@"RB", @"R1"], @"l2": @[@"LT", @"L2"], @"r2": @[@"RT", @"R2"],
+                  @"l3": @[@"Left Stick Press", @"L3"], @"r3": @[@"Right Stick Press", @"R3"], @"touchpad": @[@"View", @"Touch Pad"],
+                  @"up": @[@"D-Pad Up", @"D-Pad Up"], @"down": @[@"D-Pad Down", @"D-Pad Down"],
+                  @"left": @[@"D-Pad Left", @"D-Pad Left"], @"right": @[@"D-Pad Right", @"D-Pad Right"],
+                  @"stick-up": @[@"Right Stick Up", @"Right Stick Up"], @"stick-down": @[@"Right Stick Down", @"Right Stick Down"],
+                  @"stick-left": @[@"Right Stick Left", @"Right Stick Left"], @"stick-right": @[@"Right Stick Right", @"Right Stick Right"]};
+    return names[control][HeatPadIsPlayStation() ? 1 : 0] ?: @"None";
 }
 
 @implementation UIView (HeatPad)
@@ -707,7 +757,7 @@ static CGRect Outline(UIView *v, UIView *__strong *on, CGFloat *radius) {
             return;
         }
     }
-    if (_blocked || front.isBeingPresented || front.isBeingDismissed) {
+    if (_blocked || front.isBeingPresented || front.isBeingDismissed || [front conformsToProtocol:@protocol(HeatPadOwnInput)]) {
         [_ring removeFromSuperview];
         return;
     }

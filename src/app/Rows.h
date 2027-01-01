@@ -22,5 +22,12 @@ NSString *HeatFlippedNow(void); // the title of the one whose `flipped` runs now
 // called while it moves, `done` once when it is let go. `help` may be nil; it is under the slider.
 UIView *HeatSlider(NSString *title, NSString *format, int from, int to, int step, int value, UILabel *help,
                    void (^moved)(int value), void (^done)(int value));
+// The same with any text over it.
+UIView *HeatSliderWithText(NSString *title, NSString *(^text)(int value), int from, int to, int step, int value, UILabel *help,
+                           void (^moved)(int value), void (^done)(int value));
+// "Rumble strength 1.5". It saves itself; `moved` may be nil.
+UIView *HeatRumbleSlider(void (^moved)(void));
+// A row that opens a screen of its own.
+UIButton *HeatOpenRow(NSString *title, NSString *help, void (^tapped)(void));
 // It can't be changed now: greyed out, still showing what it is.
 void HeatGreyOut(UIView *row);

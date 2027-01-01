@@ -1,4 +1,5 @@
 #import "Rows.h"
+#import "Store.h"
 #import "Theme.h"
 
 static UIStackView *Column(CGFloat spacing) {
@@ -155,9 +156,13 @@ UIView *HeatToggle(NSString *title, NSString *help, BOOL on, void (^flipped)(BOO
 
 UIView *HeatSlider(NSString *title, NSString *format, int from, int to, int step, int value, UILabel *help,
                    void (^moved)(int), void (^done)(int)) {
-    NSString *(^text)(int) = ^(int v) {
+    return HeatSliderWithText(title, ^(int v) {
         return [NSString stringWithFormat:@"%@ %@", title, [format stringByReplacingOccurrencesOfString:@"#" withString:@(v).stringValue]];
-    };
+    }, from, to, step, value, help, moved, done);
+}
+
+UIView *HeatSliderWithText(NSString *title, NSString *(^text)(int), int from, int to, int step, int value, UILabel *help,
+                           void (^moved)(int), void (^done)(int)) {
     UILabel *name = HeatBody(text(value));
     [name setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     UISlider *slider = [UISlider new];
@@ -192,6 +197,37 @@ UIView *HeatSlider(NSString *title, NSString *format, int from, int to, int step
         [row addArrangedSubview:help];
     }
     return row;
+}
+
+UIView *HeatRumbleSlider(void (^moved)(void)) {
+    const int now = (int)lround(HeatSetting(HeatRumbleStrengthSetting).doubleValue * 2); // in halves
+    return HeatSliderWithText(@"Rumble strength", ^(int halves) {
+        return [@"Rumble strength " stringByAppendingString:HeatRumbleStrengthText(halves)];
+    }, 0, 32, 1, now, nil, ^(int halves) {
+        HeatMoveSetting(HeatRumbleStrengthSetting, HeatRumbleStrengthText(halves));
+        if (moved) moved();
+    }, ^(int halves) { HeatSaveSettings(); });
+}
+
+UIButton *HeatOpenRow(NSString *title, NSString *help, void (^tapped)(void)) {
+    UILabel *name = HeatBody(title);
+    name.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    UIStackView *text = Column(2);
+    [text addArrangedSubview:name];
+    if (help) [text addArrangedSubview:HeatHelp(help)];
+    UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:
+        [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]]];
+    chevron.tintColor = [UIColor colorWithWhite:1 alpha:0.55];
+    [chevron setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[text, chevron]];
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 12;
+    HeatMenuButton *button = [[HeatMenuButton alloc] initWithRow:row];
+    button.isAccessibilityElement = YES;
+    button.accessibilityLabel = title;
+    button.accessibilityHint = help;
+    [button addAction:[UIAction actionWithHandler:^(UIAction *action) { tapped(); }] forControlEvents:UIControlEventTouchUpInside];
+    return button;
 }
 
 void HeatGreyOut(UIView *row) {

@@ -73,6 +73,11 @@ UIView *HeatSheetHeader(UIViewController *vc, NSArray<UIView *> *right) {
     UILabel *title = HeatBody(vc.title);
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     title.accessibilityTraits = UIAccessibilityTraitHeader;
+    // In the middle, but never under the buttons, which are wide with a controller: it moves over, then gets smaller.
+    title.numberOfLines = 1;
+    title.adjustsFontSizeToFitWidth = YES;
+    title.minimumScaleFactor = 0.7;
+    [title setContentCompressionResistancePriority:740 forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:right];
     actions.spacing = 8;
     for (UIView *view in @[close, title, actions]) {
@@ -80,10 +85,15 @@ UIView *HeatSheetHeader(UIViewController *vc, NSArray<UIView *> *right) {
         [vc.view addSubview:view];
     }
     UILayoutGuide *safe = vc.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *middle = [title.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor];
+    middle.priority = 700;
+    if (right.count) [title.trailingAnchor constraintLessThanOrEqualToAnchor:actions.leadingAnchor constant:-8].active = YES;
     [NSLayoutConstraint activateConstraints:@[
         [close.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],
         [close.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
-        [title.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        middle,
+        [title.leadingAnchor constraintGreaterThanOrEqualToAnchor:close.trailingAnchor constant:8],
+        [title.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-18],
         [title.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [actions.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
         [actions.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],

@@ -25,6 +25,10 @@ void HeatGameSetJobWait(double microseconds);
 // pool soon after. With 50 a race runs, with 35 it never starts (docs/RUNTIME.md, "Memory by setting").
 void HeatGameSetTexturePool(int percent);
 
+// What does one of the driving actions of controls.h: HeatGameSetControl("engineOff", "l1+square"); "": nothing does.
+// Any thread, any time.
+void HeatGameSetControl(const char *action, const char *control);
+
 #ifdef __cplusplus
 } // extern "C"
 

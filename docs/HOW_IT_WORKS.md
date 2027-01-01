@@ -94,6 +94,9 @@ The game writes commands for the PS4's graphics chip into memory. The runtime re
 
 - **The launcher** (`src/app/Launcher.m`, `Settings.m`) finds the packages in the app's folder (visible in the Files
   app), says what was found or refused and why, and holds the settings. It can be used with a controller.
+- **Controls** (`src/app/Remap.mm`, `src/runtime/game/controls.cpp`): driving controls are remapped in the game's own
+  lists of buttons, so its menus stay as they are. With an Xbox controller the renderer shows Xbox's buttons
+  (`src/runtime/gpu/button_icons.cpp`).
 - **The game's screen** (`src/app/Game.m`) builds the known shaders, runs the game, and shows the in-game menu and
   the performance overlay. Quitting ends the game's threads and gives its memory back, and the launcher is there
   again.
