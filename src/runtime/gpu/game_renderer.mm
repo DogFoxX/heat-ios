@@ -15,6 +15,7 @@
 #include <os/proc.h>
 #include <pthread.h>
 #include <pthread/qos.h>
+#include <sched.h>
 #include <thread>
 #include <unordered_set>
 
@@ -59,6 +60,17 @@ uint64_t MemorySize() { return kernel::Memory::Get().layout().game_end; }
 const GuestMemory &GameMemory() {
     static const GuestMemory memory{guest::memory, MemorySize(), Mapped};
     return memory;
+}
+
+// The renderer needs a whole fast core. With a quality of service iOS lowers a thread's priority the more it runs:
+// the busiest thread of all fell behind the game's seven for jobs and spent 30 to 45 % of its time on small cores, at
+// half the speed. A fixed priority stays. Apple names this for the threads of games that draw.
+void KeepPriority() {
+    sched_param priority{};
+    priority.sched_priority = sched_get_priority_max(SCHED_RR);
+    const int error = pthread_setschedparam(pthread_self(), SCHED_RR, &priority);
+    if (error) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    HeatLog("render", "the renderer's thread: %s", error ? strerror(error) : "fixed priority");
 }
 
 bool ReadGame(void *, uint64_t address, void *out, uint64_t bytes) {
@@ -140,9 +152,9 @@ class Game final : public GameRenderer, private Host {
         pthread_attr_t attributes;
         pthread_attr_init(&attributes);
         pthread_attr_setstacksize(&attributes, 8 << 20); // translating programs needs it
-        pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
         void *(*run)(void *) = [](void *self) -> void * {
             pthread_setname_np("heat renderer");
+            KeepPriority();
             HeatProfileThisThread("the renderer's thread", 1);
             static_cast<Game *>(self)->Loop();
             return nullptr;
