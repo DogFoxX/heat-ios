@@ -33,26 +33,31 @@ constexpr uint32_t kMostErrors = 20;          // of command buffers
 double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 double ThreadSeconds() { return double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9; }
 
-// Each thread that asks keeps its own list and gets it anew only when the game's memory changed.
+// Each thread that asks keeps its own list and gets it anew only when the game's memory changed. What it asked for
+// last is found by the address: the renderer asks for every table and constant that a draw reads.
+struct Runs {
+    using Run = std::array<uint64_t, 2>;
+    uint64_t generation = 0;
+    std::vector<Run> filled;
+    std::array<Run, 64> near = {}; // by the address in 4 MiB
+};
+
 void Mapped(uint64_t address, uint64_t *start, uint64_t *end) {
-    static thread_local uint64_t generation = 0;
-    static thread_local std::vector<std::array<uint64_t, 2>> filled;
-    static thread_local std::array<uint64_t, 2> last = {}; // the run that was asked for last
+    static thread_local Runs all;
     static kernel::Memory &memory = kernel::Memory::Get();
-    if (memory.generation() != generation) filled = memory.Filled(&generation), last = {};
-    if (address >= last[0] && address < last[1]) {
-        *start = std::max(*start, last[0]);
-        *end = std::min(*end, last[1]);
-        return;
+    Runs &runs = all;
+    if (memory.generation() != runs.generation) runs.filled = memory.Filled(&runs.generation), runs.near = {};
+    Runs::Run &run = runs.near[address >> 22 & (runs.near.size() - 1)];
+    if (address < run[0] || address >= run[1]) {
+        const auto after = std::upper_bound(runs.filled.begin(), runs.filled.end(), address, [](uint64_t a, const Runs::Run &r) { return a < r[0]; });
+        if (after == runs.filled.begin() || address >= (*std::prev(after))[1]) {
+            *end = *start = address; // nothing is there
+            return;
+        }
+        run = *std::prev(after);
     }
-    const auto after = std::upper_bound(filled.begin(), filled.end(), address, [](uint64_t a, const std::array<uint64_t, 2> &run) { return a < run[0]; });
-    if (after == filled.begin() || address >= (*std::prev(after))[1]) {
-        *end = *start = address; // nothing is there
-        return;
-    }
-    last = *std::prev(after);
-    *start = std::max(*start, last[0]);
-    *end = std::min(*end, last[1]);
+    *start = std::max(*start, run[0]);
+    *end = std::min(*end, run[1]);
 }
 
 uint64_t MemorySize() { return kernel::Memory::Get().layout().game_end; }
