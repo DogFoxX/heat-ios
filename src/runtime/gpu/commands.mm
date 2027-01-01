@@ -112,6 +112,7 @@ void Commands::Order() {
     [Main() encodeSignalEvent:event_ value:++events_];
     Commit();
     [before_ encodeWaitForEvent:event_ value:events_];
+    before_.label = [NSString stringWithFormat:@"before %llu, after an event", pair_]; // for the log, should the chip hang
     used_before_ = true;
 }
 

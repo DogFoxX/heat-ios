@@ -6,6 +6,7 @@
 #include "../kernel/memory.h"
 #include "../video/screen.h"
 #include "renderer.h"
+#include "wait_limit.h"
 
 #include <condition_variable>
 #include <ctime>
@@ -313,7 +314,7 @@ class Game final : public GameRenderer, private Host {
                 if (work) work();
                 waits = renderer_.Continue(false);
                 if (waits) waits = CheckWaits();
-                else waited_ = 0;
+                else limit_.Start();
                 bool more;
                 {
                     const std::lock_guard guard(lock_);
@@ -331,22 +332,19 @@ class Game final : public GameRenderer, private Host {
         Wait wait;
         bool graphics = false;
         if (!renderer_.submissions().Waiting(&wait, &graphics)) return false;
-        const double now = Seconds();
         if (wait.address != wait_.address || wait.reference != wait_.reference) {
             wait_ = wait;
-            waited_ = 0;
+            limit_.Start();
         }
-        // Only while we look: compiling programs can take longer than any of this.
-        waited_ += std::min(now - looked_at_, 0.01);
-        looked_at_ = now;
-        if (waited_ < (graphics ? kGiveUpWait : kGiveUpRingWait)) return true;
+        const Commands &commands = renderer_.commands();
+        if (!limit_.Look(Seconds(), commands.done(), commands.idle(), graphics ? kGiveUpWait : kGiveUpRingWait)) return true;
         if (forced_++ < 20) {
             const auto *value = static_cast<const uint32_t *>(memory_.At(wait.address, 4));
             HeatLog("render", "%s waited %.0f s for 0x%llx (is 0x%x, function %u, 0x%x of 0x%x): goes on without",
-                    graphics ? "the graphics queue" : "a compute queue", waited_, wait.address, value ? *value : 0,
+                    graphics ? "the graphics queue" : "a compute queue", limit_.waited(), wait.address, value ? *value : 0,
                     wait.function, wait.reference, wait.mask);
         }
-        waited_ = 0;
+        limit_.Start();
         return renderer_.Continue(true);
     }
 
@@ -472,7 +470,7 @@ class Game final : public GameRenderer, private Host {
     FlipOrder order_;
     uint64_t flips_ = 0, reported_flips_ = 0;
     Wait wait_;
-    double waited_ = 0, looked_at_ = 0;
+    WaitLimit limit_;
     double report_at_ = 0, busy_ = 0, compile_seconds_ = 0, idle_seconds_ = 0, signal_seconds_ = 0;
     uint32_t forced_ = 0, compiled_ = 0, dropped_ = 0, missing_ = 0, errors_ = 0, reports_ = 0;
     std::unordered_set<std::string> said_;
