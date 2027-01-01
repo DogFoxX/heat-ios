@@ -1,21 +1,18 @@
 #import "PlayHistory.h"
 #import <UIKit/UIKit.h>
 
-static NSString *const kLast = @"lastPlayed", *const kSeconds = @"playSeconds";
-
-NSString *HeatLastPlayed(void) {
-    NSDate *last = [NSUserDefaults.standardUserDefaults objectForKey:kLast];
-    if (![last isKindOfClass:NSDate.class]) return @"—";
+NSString *HeatShortDate(NSDate *date, BOOL time) {
     NSDateFormatter *format = [NSDateFormatter new];
     format.locale = NSLocale.currentLocale;
-    [format setLocalizedDateFormatFromTemplate:@"ddMMMyyyy"];
-    return [format stringFromDate:last];
+    [format setLocalizedDateFormatFromTemplate:time ? @"ddMMMyyyyjjmm" : @"ddMMMyyyy"];
+    return [format stringFromDate:date];
 }
 
-NSString *HeatPlayTime(void) {
-    NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
-    if (![saved objectForKey:kLast]) return @"—";
-    const long minutes = (long)[saved integerForKey:kSeconds] / 60;
+NSString *HeatLastPlayed(HeatProfile *profile) { return profile.lastPlayed ? HeatShortDate(profile.lastPlayed, NO) : @"—"; }
+
+NSString *HeatPlayTime(HeatProfile *profile) {
+    if (!profile.lastPlayed) return @"—";
+    const long minutes = (long)profile.playSeconds / 60;
     if (minutes < 60) return [NSString stringWithFormat:@"%ldmin", minutes];
     if (minutes % 60 == 0) return [NSString stringWithFormat:@"%ldhrs", minutes / 60];
     return [NSString stringWithFormat:@"%ldhrs %ldmin", minutes / 60, minutes % 60];
@@ -28,13 +25,14 @@ void HeatStopPlayHistory(void) {
     timer = nil;
 }
 
-void HeatStartPlayHistory(void) {
+void HeatStartPlayHistory(HeatProfile *profile) {
     if (timer) return;
-    NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
-    [saved setObject:NSDate.date forKey:kLast];
+    HeatAddPlayTime(profile, 0);
     const NSInteger step = 10;
+    // Not on the main thread: the game may be keeping the storage busy.
+    dispatch_queue_t queue = dispatch_queue_create("heat.play-time", DISPATCH_QUEUE_SERIAL);
     timer = [NSTimer scheduledTimerWithTimeInterval:step repeats:YES block:^(NSTimer *t) {
         if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
-        [saved setInteger:[saved integerForKey:kSeconds] + step forKey:kSeconds];
+        dispatch_async(queue, ^{ HeatAddPlayTime(profile, step); });
     }];
 }

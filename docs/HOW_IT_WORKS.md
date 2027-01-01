@@ -64,7 +64,8 @@ runtime, which does the same thing with iOS. This is the same approach as *high-
 - **Files** (`src/runtime/content`, `kernel/files.cpp`): the packages are read in place and never unpacked, the
   update over the game. The game is told which DLC are there by what their packages say of themselves. The files
   inside the DLC packages can't be opened.
-- **System** (`src/runtime/system`): users, saves, controllers and dialogs. Network and PlayStation Network answer
+- **System** (`src/runtime/system`): users, saves, controllers and dialogs. The launcher's profiles are the console's
+  users: the game gets the name and the saves of the one that plays. Network and PlayStation Network answer
   that they are offline.
 - **Sound** (`src/runtime/audio`): the game mixes its own sound. The runtime decodes its MP3 streams, places the
   sounds that the console would place around the listener, and plays it all through iOS's audio output.

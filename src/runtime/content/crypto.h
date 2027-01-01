@@ -1,4 +1,5 @@
-// What reading a PKG takes: SHA-256, and AES-128-XTS to decrypt. SHA-1 is for the names of functions.
+// What reading a PKG takes: SHA-256, and AES-128-XTS to decrypt. SHA-1 is for the names of functions;
+// SHA-512, MD5 and RC4 are for the game's save (system/career.h).
 #pragma once
 #include <array>
 #include <cstddef>
@@ -10,7 +11,12 @@ using Digest = std::array<uint8_t, 32>;
 
 Digest Sha256(const void *data, size_t bytes);
 std::array<uint8_t, 20> Sha1(const void *data, size_t bytes);
+std::array<uint8_t, 64> Sha512(const void *data, size_t bytes);
+std::array<uint8_t, 16> Md5(const void *data, size_t bytes);
 Digest HmacSha256(const void *key, size_t key_bytes, const void *data, size_t bytes);
+
+// Encrypts and decrypts, in place. The first `skip` bytes of the key's stream are left out.
+void Rc4(const uint8_t *key, size_t key_bytes, size_t skip, uint8_t *data, size_t bytes);
 
 class XtsDecryptor {
   public:

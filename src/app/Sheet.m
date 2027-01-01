@@ -14,17 +14,24 @@ int32_t __isPlatformVersionAtLeast(uint32_t platform, uint32_t major, uint32_t m
 // background. Only a sheet that stays under the full height is glass; at the full height it is opaque.
 static const CGFloat kGlassHeight = 0.85;
 
-void HeatGlassSheet(UIViewController *vc) {
+static void Sheet(UIViewController *vc, BOOL half) {
     vc.modalPresentationStyle = UIModalPresentationPageSheet;
     UISheetPresentationController *sheet = vc.sheetPresentationController;
-    sheet.detents = @[[UISheetPresentationControllerDetent
+    UISheetPresentationControllerDetent *tall = [UISheetPresentationControllerDetent
         customDetentWithIdentifier:@"tall"
                           resolver:^CGFloat(id<UISheetPresentationControllerDetentResolutionContext> context) {
+                              // In landscape the system has no half height, so a half sheet is this high too.
+                              if (half && context.containerTraitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact)
+                                  return UISheetPresentationControllerDetentInactive;
                               return context.maximumDetentValue * kGlassHeight;
-                          }]];
+                          }];
+    sheet.detents = half ? @[UISheetPresentationControllerDetent.mediumDetent, tall, UISheetPresentationControllerDetent.largeDetent] : @[tall];
+    sheet.prefersGrabberVisible = half;
     sheet.prefersScrollingExpandsWhenScrolledToEdge = NO; // a short drag scrolls a long list
     sheet.prefersEdgeAttachedInCompactHeight = YES;       // a sheet in landscape too, not the whole screen
 }
+void HeatGlassSheet(UIViewController *vc) { Sheet(vc, NO); }
+void HeatGlassHalfSheet(UIViewController *vc) { Sheet(vc, YES); }
 
 // What glass was before iOS 26.
 static UIVisualEffect *Blur(void) { return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark]; }
@@ -54,11 +61,14 @@ UIVisualEffectView *HeatGlassBox(CGFloat radius) {
 
 #pragma mark - The top
 
+UIImage *HeatSheetSymbol(NSString *name) {
+    return [UIImage systemImageNamed:name withConfiguration:
+        [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]];
+}
+
 UIView *HeatSheetHeader(UIViewController *vc, NSArray<UIView *> *right) {
     __weak UIViewController *weakVc = vc;
-    UIImage *cross = [UIImage systemImageNamed:@"xmark" withConfiguration:
-        [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]];
-    UIView *close = HeatSheetHeaderButton(cross, @"Close", HeatPadB, @"Back",
+    UIView *close = HeatSheetHeaderButton(HeatSheetSymbol(@"xmark"), @"Close", HeatPadB, @"Back",
                                           ^{ [weakVc dismissViewControllerAnimated:YES completion:nil]; });
     UILabel *title = HeatBody(vc.title);
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
@@ -151,4 +161,69 @@ UIView *HeatSheetHeaderButton(UIImage *icon, NSString *title, HeatPadKey key, NS
     [both choose];
     both.padSkip = YES;
     return both;
+}
+
+#pragma mark - The bottom
+
+static NSDictionary<NSAttributedStringKey, id> *(^White(void))(NSDictionary<NSAttributedStringKey, id> *) {
+    return ^(NSDictionary<NSAttributedStringKey, id> *now) {
+        NSMutableDictionary *text = [now mutableCopy];
+        text[NSFontAttributeName] = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        text[NSForegroundColorAttributeName] = UIColor.whiteColor;
+        return (NSDictionary<NSAttributedStringKey, id> *)text;
+    };
+}
+
+UIButton *HeatSheetButton(NSString *title, UIImage *icon, BOOL primary, void (^tapped)(void)) {
+    UIButtonConfiguration *on;
+    if (!primary) {
+        if (@available(iOS 26.0, *)) on = [UIButtonConfiguration glassButtonConfiguration];
+        else on = [UIButtonConfiguration grayButtonConfiguration];
+    } else {
+        // A plain button with the glass behind it, as in ProStreet: the system's own prominent one changes the colours it is given.
+        on = [UIButtonConfiguration plainButtonConfiguration];
+        if (@available(iOS 26.0, *)) {
+            UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+            glass.tintColor = HeatAccent();
+            UIVisualEffectView *back = [[UIVisualEffectView alloc] initWithEffect:glass];
+            back.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
+            back.userInteractionEnabled = NO;
+            on.background.customView = back;
+        } else {
+            on.background.backgroundColor = HeatAccent();
+            on.background.backgroundColorTransformer = ^(UIColor *color) { return color; };
+        }
+    }
+    // One that is off: flat and paler, with the same text.
+    UIButtonConfiguration *off = [UIButtonConfiguration plainButtonConfiguration];
+    off.background.backgroundColor = primary ? [HeatAccent() colorWithAlphaComponent:0.45] : [UIColor colorWithWhite:1 alpha:0.12];
+    off.background.backgroundColorTransformer = ^(UIColor *color) { return color; };
+    for (UIButtonConfiguration *style in @[on, off]) {
+        style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        style.baseForegroundColor = UIColor.whiteColor;
+        style.title = title;
+        style.titleTextAttributesTransformer = White();
+        style.titleLineBreakMode = NSLineBreakByTruncatingTail;
+        style.image = icon;
+        style.imageColorTransformer = ^(UIColor *color) { return UIColor.whiteColor; };
+        style.imagePadding = 8;
+        style.contentInsets = NSDirectionalEdgeInsetsMake(0, 18, 0, 18);
+    }
+    UIButton *button = [UIButton buttonWithConfiguration:on primaryAction:[UIAction actionWithHandler:^(UIAction *action) { tapped(); }]];
+    button.tintColor = UIColor.whiteColor;
+    __block BOOL was = YES;
+    button.configurationUpdateHandler = ^(UIButton *me) {
+        if (primary) { // the system's glass buttons grow a little under the finger too
+            const CGAffineTransform size = me.highlighted ? CGAffineTransformMakeScale(1.04, 1.04) : CGAffineTransformIdentity;
+            if (!CGAffineTransformEqualToTransform(me.transform, size))
+                [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                                 animations:^{ me.transform = size; } completion:nil];
+        }
+        if (me.enabled == was) return;
+        was = me.enabled;
+        me.configuration = was ? on : off;
+    };
+    [button.heightAnchor constraintEqualToConstant:44].active = YES;
+    [button.widthAnchor constraintGreaterThanOrEqualToConstant:primary ? 100 : 44].active = YES;
+    return button;
 }

@@ -3,6 +3,7 @@
 #import "Controller.h"
 #import "GameFiles.h"
 #import "GpuWatch.h"
+#import "Profiles.h"
 #include "../runtime/content/package.h"
 #include "../runtime/core/call.h"
 #include "../runtime/core/crash.h"
@@ -157,31 +158,6 @@ static NSString *Folder(NSSearchPathDirectory place, NSString *name) {
     return folder;
 }
 
-// Documents/saves/<user>. Up to 0.2 PS4Recomp's runtime kept them elsewhere: those are copied once.
-static NSString *Saves(void) {
-    NSFileManager *files = NSFileManager.defaultManager;
-    NSString *all = [HeatDocuments() stringByAppendingPathComponent:@"saves"];
-    NSString *mine = [all stringByAppendingPathComponent:[NSString stringWithFormat:@"%08x", console::setup.user]];
-    if ([files fileExistsAtPath:mine]) return mine;
-    [files createDirectoryAtPath:all withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString *before = [HeatDocuments() stringByAppendingPathComponent:@"PS4Recomp/saves"];
-    for (NSString *game in [files contentsOfDirectoryAtPath:before error:nil]) {
-        if (![game containsString:@"CUSA15081"]) continue;
-        NSString *users = [before stringByAppendingPathComponent:game];
-        for (NSString *user in [files contentsOfDirectoryAtPath:users error:nil]) {
-            NSString *old = [users stringByAppendingPathComponent:user];
-            if (![user hasPrefix:@"user_"] || ![files contentsOfDirectoryAtPath:old error:nil].count) continue;
-            NSError *error = nil;
-            const BOOL copied = [files copyItemAtPath:old toPath:mine error:&error];
-            HeatLog("saves", "the saves of the versions before 0.3 %s%s", copied ? "are copied" : "can't be copied: ",
-                    error.localizedDescription.UTF8String ?: "");
-            if (copied) return mine;
-        }
-    }
-    [files createDirectoryAtPath:mine withIntermediateDirectories:YES attributes:nil error:nil];
-    return mine;
-}
-
 // Null, or what to tell the player.
 static NSString *MountGame(void) {
     HeatGameFiles *found = [HeatGameFiles found];
@@ -233,7 +209,14 @@ static NSString *StartConsole(void) {
     files.Mount("/download0", kernel::FolderVolume(Folder(NSApplicationSupportDirectory, @"download0").fileSystemRepresentation, true));
     files.Mount("/data", kernel::FolderVolume(Folder(NSApplicationSupportDirectory, @"data").fileSystemRepresentation, true));
     console::setup.temporary = temporary.fileSystemRepresentation;
-    console::setup.saves = Saves().fileSystemRepresentation;
+    // Who plays is the console's user to the game: with this name, number and saves.
+    HeatProfile *profile = HeatActiveProfile();
+    if (!profile) return @"Create a profile first.";
+    console::setup.user = profile.user;
+    console::setup.user_name = profile.name.UTF8String;
+    console::setup.saves = [profile.folder stringByAppendingPathComponent:@"saves"].fileSystemRepresentation;
+    HeatLog("app", "%s plays, user %08x; save: %s", profile.name.UTF8String, unsigned(profile.user),
+            !profile.lastSaved ? "none yet" : profile.stored.length ? profile.stored.UTF8String : "can't be read");
     console::RepairSaves();
     return nil;
 }

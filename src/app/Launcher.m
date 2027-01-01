@@ -6,34 +6,17 @@
 #import "LiveContainer.h"
 #import "PadNav.h"
 #import "PlayHistory.h"
+#import "ProfileManager.h"
 #import "Settings.h"
 #import "Theme.h"
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations" // the insets of buttons without a configuration (Theme.h)
 
-static UIStackView *Column(NSArray<UIView *> *views, CGFloat spacing) {
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:views];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = spacing;
-    return stack;
-}
-
-// A caption with its value under it, on one line each.
-static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment alignment) {
-    value.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    value.textColor = HeatAccent();
-    UIStackView *fact = Column(@[HeatCaption(caption), value], 3);
-    fact.alignment = alignment;
-    for (UILabel *label in fact.arrangedSubviews) {
-        label.numberOfLines = 1;
-        [label setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    }
-    return fact;
-}
-
 @implementation HeatLauncher {
-    UIStackView *_main;
-    NSLayoutConstraint *_upright, *_sideways; // at the top, or in the middle in landscape
+    HeatProfile *_profile;    // who plays; nil: there is none yet
+    UIStackView *_columns;    // the profile's card under the rest, or in landscape beside it
+    UIStackView *_card, *_facts, *_playRow;
+    NSArray<NSLayoutConstraint *> *_upright, *_sideways; // at the top, or in the middle in landscape
     UILabel *_lastPlayed, *_playTime;
     UIButton *_play;
     UILabel *_missing; // what Play still needs
@@ -57,6 +40,7 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
     }
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh)
                                                name:UIApplicationWillEnterForegroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:HeatProfileChanged object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -85,10 +69,10 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
 
     _lastPlayed = HeatBody(@"");
     _playTime = HeatBody(@"");
-    UIStackView *facts = [[UIStackView alloc] initWithArrangedSubviews:@[
-        Fact(@"Last Played", _lastPlayed, UIStackViewAlignmentLeading),
-        Fact(@"Play Time", _playTime, UIStackViewAlignmentTrailing)]];
-    facts.distribution = UIStackViewDistributionEqualSpacing;
+    _facts = [[UIStackView alloc] initWithArrangedSubviews:@[
+        HeatFact(@"Last Played", _lastPlayed, UIStackViewAlignmentLeading),
+        HeatFact(@"Play Time", _playTime, UIStackViewAlignmentTrailing)]];
+    _facts.distribution = UIStackViewDistributionEqualSpacing;
 
     _play = HeatButton(@"Play", YES);
     _play.padFirst = YES;
@@ -110,15 +94,17 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
     settings.accessibilityLabel = @"Settings";
     [settings.widthAnchor constraintEqualToConstant:60].active = YES;
     [settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *playRow = [[UIStackView alloc] initWithArrangedSubviews:@[_play, settings]];
-    playRow.spacing = 12;
+    _playRow = [[UIStackView alloc] initWithArrangedSubviews:@[_play, settings]];
+    _playRow.spacing = 12;
 
     _missing = HeatHelp(@"");
     _missing.textAlignment = NSTextAlignmentCenter;
 
-    _main = Column(@[hero, facts, playRow, _missing], 28);
-    [_main setCustomSpacing:36 afterView:hero];
-    [_main setCustomSpacing:10 afterView:playRow];
+    UIStackView *main = HeatColumn(@[hero, _facts, _playRow, _missing], 28);
+    [main setCustomSpacing:36 afterView:hero];
+    [main setCustomSpacing:10 afterView:_playRow];
+    _card = HeatColumn(@[], 0);
+    _columns = [[UIStackView alloc] initWithArrangedSubviews:@[main, _card]];
 
     UILabel *version = HeatHelp([@"Version: " stringByAppendingString:HeatVersion()]);
     version.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
@@ -131,13 +117,13 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
     // It scrolls on a screen too small for it.
     UIScrollView *scroll = [UIScrollView new];
     UIView *room = [UIView new];
-    [room addSubview:_main];
+    [room addSubview:_columns];
     [scroll addSubview:room];
     [self.view addSubview:scroll];
     [self.view addSubview:version];
-    for (UIView *view in @[scroll, room, _main, version]) view.translatesAutoresizingMaskIntoConstraints = NO;
+    for (UIView *view in @[scroll, room, _columns, version]) view.translatesAutoresizingMaskIntoConstraints = NO;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide, *content = scroll.contentLayoutGuide, *frame = scroll.frameLayoutGuide;
-    NSLayoutConstraint *wide = [_main.widthAnchor constraintEqualToAnchor:room.widthAnchor constant:-48];
+    NSLayoutConstraint *wide = [_columns.widthAnchor constraintEqualToAnchor:room.widthAnchor constant:-48];
     wide.priority = UILayoutPriorityDefaultHigh;
     NSLayoutConstraint *high = [room.heightAnchor constraintEqualToAnchor:frame.heightAnchor];
     high.priority = UILayoutPriorityDefaultLow;
@@ -152,11 +138,10 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
         [room.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
         [room.widthAnchor constraintEqualToAnchor:frame.widthAnchor],
         [room.heightAnchor constraintGreaterThanOrEqualToAnchor:frame.heightAnchor],
-        [_main.centerXAnchor constraintEqualToAnchor:room.centerXAnchor],
-        [_main.widthAnchor constraintLessThanOrEqualToAnchor:room.widthAnchor constant:-48],
-        [_main.topAnchor constraintGreaterThanOrEqualToAnchor:room.topAnchor constant:12],
-        [_main.bottomAnchor constraintLessThanOrEqualToAnchor:room.bottomAnchor constant:-12],
-        [_main.widthAnchor constraintLessThanOrEqualToConstant:420],
+        [_columns.centerXAnchor constraintEqualToAnchor:room.centerXAnchor],
+        [_columns.widthAnchor constraintLessThanOrEqualToAnchor:room.widthAnchor constant:-48],
+        [_columns.topAnchor constraintGreaterThanOrEqualToAnchor:room.topAnchor constant:12],
+        [_columns.bottomAnchor constraintLessThanOrEqualToAnchor:room.bottomAnchor constant:-12],
         wide, high,
         [version.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
         [version.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-4],
@@ -167,22 +152,32 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
             [back.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
             [back.heightAnchor constraintEqualToConstant:44],
         ]];
-    _upright = [_main.topAnchor constraintEqualToAnchor:room.topAnchor constant:28];
-    _sideways = [_main.centerYAnchor constraintEqualToAnchor:room.centerYAnchor];
+    _upright = @[[_columns.widthAnchor constraintLessThanOrEqualToConstant:420],
+                 [_columns.topAnchor constraintEqualToAnchor:room.topAnchor constant:28]];
+    _sideways = @[[_columns.widthAnchor constraintLessThanOrEqualToConstant:800],
+                  [_columns.centerYAnchor constraintEqualToAnchor:room.centerYAnchor]];
     [self arrangeHome];
     [self registerForTraitChanges:@[UITraitVerticalSizeClass.class] withAction:@selector(arrangeHome)];
 }
 
 - (void)arrangeHome {
     const BOOL sideways = self.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact;
-    (sideways ? _upright : _sideways).active = NO;
-    (sideways ? _sideways : _upright).active = YES;
+    [NSLayoutConstraint deactivateConstraints:sideways ? _upright : _sideways];
+    [NSLayoutConstraint activateConstraints:sideways ? _sideways : _upright];
+    _columns.axis = sideways ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    _columns.alignment = sideways ? UIStackViewAlignmentCenter : UIStackViewAlignmentFill;
+    _columns.distribution = sideways ? UIStackViewDistributionFillEqually : UIStackViewDistributionFill;
+    _columns.spacing = sideways ? 48 : 36;
 }
 
-// When it was last played, and whether Play has what it needs.
+// Who plays, when they last did, and whether Play has what it needs.
 - (void)refresh {
-    _lastPlayed.text = HeatLastPlayed();
-    _playTime.text = HeatPlayTime();
+    _profile = HeatActiveProfile();
+    _facts.hidden = _playRow.hidden = !_profile;
+    _lastPlayed.text = HeatLastPlayed(_profile);
+    _playTime.text = HeatPlayTime(_profile);
+    for (UIView *old in _card.arrangedSubviews) [old removeFromSuperview];
+    [_card addArrangedSubview:_profile ? [self profileCard] : [self firstCard]];
     // Looking into a package takes a moment the first time.
     __weak HeatLauncher *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -191,19 +186,67 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
     });
 }
 
+- (UIView *)profileCard {
+    UIButton *change = HeatButton(@"Switch", NO), *manage = HeatButton(@"Profile Manager", YES);
+    [manage addTarget:self action:@selector(openManager) forControlEvents:UIControlEventTouchUpInside];
+    // A dropdown of the profiles, with a checkmark at the one that plays.
+    NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
+    __weak HeatLauncher *weakSelf = self;
+    for (HeatProfile *profile in HeatProfiles()) {
+        const BOOL plays = [profile.name isEqualToString:_profile.name];
+        UIAction *item = [UIAction actionWithTitle:profile.name image:nil identifier:nil handler:^(UIAction *action) {
+            // Once the menu has gone: the card is made again.
+            if (!plays) dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf switchTo:profile]; });
+        }];
+        item.state = plays ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [items addObject:item];
+    }
+    change.menu = [UIMenu menuWithTitle:@"" children:items];
+    change.showsMenuAsPrimaryAction = YES;
+    change.accessibilityHint = @"Choose the profile to play with";
+    return HeatProfileCard(_profile, NO, NO, HeatCardColor(), HeatCardButtons(change, manage));
+}
+
+// Instead of it, as long as there is no profile.
+- (UIView *)firstCard {
+    UIButton *import = HeatButton(@"Import", NO), *create = HeatButton(@"New Profile", YES);
+    create.padFirst = YES;
+    __weak HeatLauncher *weakSelf = self;
+    [import addAction:[UIAction actionWithHandler:^(UIAction *action) { if (weakSelf) HeatImportProfiles(weakSelf); }]
+        forControlEvents:UIControlEventTouchUpInside];
+    [create addAction:[UIAction actionWithHandler:^(UIAction *action) { if (weakSelf) HeatAskForNewProfile(weakSelf); }]
+        forControlEvents:UIControlEventTouchUpInside];
+    NSMutableArray<UIView *> *views = [NSMutableArray arrayWithObject:HeatCaption(@"No profile yet")];
+    if (HeatSaveWaits()) [views addObject:HeatHelp(@"The save and play time you have so far go into the first profile you create")];
+    [views addObject:HeatCardButtons(import, create)];
+    return HeatCard(views, HeatCardColor());
+}
+
+- (void)switchTo:(HeatProfile *)profile {
+    NSString *problem = HeatSelectProfile(profile);
+    if (!problem || self.presentedViewController) return;
+    HeatAlert *alert = [[HeatAlert alloc] initWithTitle:@"Profile not switched" message:problem];
+    [alert add:@"OK" style:UIAlertActionStyleDefault handler:nil];
+    [self presentViewController:alert.controller animated:YES completion:nil];
+}
+
+- (void)openManager {
+    if (!self.presentedViewController) [self presentViewController:[HeatProfileManager new] animated:YES completion:nil];
+}
+
 - (void)show:(NSString *)problem {
     _play.enabled = !problem;
     _play.alpha = problem ? 0.45 : 1;
     _missing.text = problem;
-    _missing.hidden = !problem;
+    _missing.hidden = !problem || !_profile;
 }
 
 - (void)startGame {
     if (self.presentedViewController) return; // tapped twice
     [self show:HeatBootProblem()]; // the folder may have changed since
-    if (!_play.enabled) return;
+    if (!_play.enabled || !_profile) return;
     [_pad stop]; // the controller is the game's from here
-    HeatStartPlayHistory();
+    HeatStartPlayHistory(_profile);
     HeatStartLog(YES);
     HeatGame *game = [HeatGame new];
     game.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -274,7 +317,7 @@ static UIStackView *Fact(NSString *caption, UILabel *value, UIStackViewAlignment
     _returnBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     _returnBar.progressTintColor = HeatAccent();
     _returnBar.trackTintColor = [UIColor colorWithWhite:1 alpha:0.2];
-    UIStackView *box = Column(@[label, _returnBar], 8);
+    UIStackView *box = HeatColumn(@[label, _returnBar], 8);
     box.backgroundColor = HeatBackground();
     box.layer.cornerRadius = 14;
     box.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 16, 12, 16);

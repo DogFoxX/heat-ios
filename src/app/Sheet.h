@@ -5,6 +5,8 @@
 // Makes `vc` such a sheet, over most of the screen. Call it from the view controller's init, and don't
 // give its view a background: that hides the glass.
 void HeatGlassSheet(UIViewController *vc);
+// Half of it, with a grabber to pull it up.
+void HeatGlassHalfSheet(UIViewController *vc);
 // Behind the sheet's content; call it first in viewDidLoad.
 void HeatGlassBackdrop(UIViewController *vc);
 // A glass box on its own.
@@ -18,3 +20,7 @@ UIView *HeatSheetHeader(UIViewController *vc, NSArray<UIView *> *right);
 // and `padTitle`, and that button of the controller presses it. Otherwise it is `title`, or with an
 // `icon` only that. `tapped` nil: it can't be used.
 UIView *HeatSheetHeaderButton(UIImage *icon, NSString *title, HeatPadKey key, NSString *padTitle, void (^tapped)(void));
+
+// A button for a sheet's bottom, of the same glass; `primary`: in the accent colour. `icon` may be nil.
+UIButton *HeatSheetButton(NSString *title, UIImage *icon, BOOL primary, void (^tapped)(void));
+UIImage *HeatSheetSymbol(NSString *name); // a system icon in the size for these buttons

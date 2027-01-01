@@ -11,6 +11,7 @@ namespace {
 
 constexpr uint64_t kMostDeflated = 512ull << 20; // these are unpacked in memory; a DLC of Heat has about 1 MB
 constexpr uint64_t kMostDirectory = 64ull << 20;
+constexpr uint16_t kTime = 0x5455;         // the part with the time, in UTC
 constexpr uint32_t kFull = 0xFFFFFFFF; // the value is in the part for large files
 
 template <class T> T Get(const uint8_t *from) {
@@ -79,6 +80,7 @@ std::unique_ptr<Zip> Zip::Open(const std::string &path, std::string *why) {
             if (Get<uint16_t>(more) == 1)
                 for (uint64_t *field : {&e.bytes, &e.stored, &e.at})
                     if (*field == kFull && stop - value >= 8) *field = Get<uint64_t>(value), value += 8;
+            if (Get<uint16_t>(more) == kTime && stop - value >= 5 && value[0] & 1) e.changed = Get<int32_t>(value + 1);
             more = stop;
         }
         if (!e.path.empty() && e.path.back() != '/') zip->entries_.push_back(std::move(e));
@@ -120,6 +122,47 @@ bool Zip::Extract(const Entry &e, const std::string &to, std::string *why) const
     }
     if (crc != e.crc) return *why = "the .zip is damaged", false;
     return true;
+}
+
+bool WriteZip(const std::string &to, const std::vector<ZipFile> &files, std::string *why) {
+    const auto put = [](std::vector<uint8_t> *text, uint64_t value, int bytes) {
+        for (int i = 0; i < bytes; i++) text->push_back(uint8_t(value >> 8 * i));
+    };
+    const auto zip = host::File::Open(to, host::File::kCreate);
+    if (!zip || !zip->SetSize(0)) return *why = "the .zip can't be written", false;
+    uint64_t at = 0;
+    const auto write = [&](const std::vector<uint8_t> &data) {
+        if (zip->WriteAt(int64_t(at), data.data(), data.size()) != int64_t(data.size())) return *why = "there isn't enough free space", false;
+        at += data.size();
+        return true;
+    };
+    std::vector<uint8_t> directory;
+    for (const ZipFile &f : files) {
+        const auto file = host::File::Open(f.from, host::File::kReadOnly);
+        const int64_t size = file ? file->Size() : -1;
+        if (size < 0) return *why = f.path + " can't be read", false;
+        if (files.size() >= 0xFFFF || at + uint64_t(size) + directory.size() + (4 << 20) >= kFull) return *why = "it would be too large", false;
+        std::vector<uint8_t> data(size_t(size), 0), head;
+        if (file->ReadAt(0, data.data(), data.size()) != size) return *why = f.path + " can't be read", false;
+        const uint32_t crc = Crc(0, data.data(), data.size());
+        const uint64_t start = at;
+        const auto common = [&](std::vector<uint8_t> *text) {
+            put(text, 20, 2), put(text, 0x800, 2), put(text, 0, 2);     // names in UTF-8, stored
+            put(text, 0, 2), put(text, 0x21, 2);                        // 1980; the real time follows below
+            put(text, crc, 4), put(text, uint64_t(size), 4), put(text, uint64_t(size), 4), put(text, f.path.size(), 2), put(text, 9, 2);
+        };
+        const auto time = [&](std::vector<uint8_t> *text) { put(text, kTime, 2), put(text, 5, 2), put(text, 1, 1), put(text, uint64_t(f.changed), 4); };
+        put(&head, 0x04034B50, 4), common(&head);
+        head.insert(head.end(), f.path.begin(), f.path.end()), time(&head);
+        if (!write(head) || !write(data)) return false;
+        put(&directory, 0x02014B50, 4), put(&directory, 20, 2), common(&directory);
+        put(&directory, 0, 10), put(&directory, start, 4);
+        directory.insert(directory.end(), f.path.begin(), f.path.end()), time(&directory);
+    }
+    const uint64_t place = at, bytes = directory.size();
+    put(&directory, 0x06054B50, 4), put(&directory, 0, 4), put(&directory, files.size(), 2), put(&directory, files.size(), 2);
+    put(&directory, bytes, 4), put(&directory, place, 4), put(&directory, 0, 2);
+    return write(directory);
 }
 
 } // namespace content
