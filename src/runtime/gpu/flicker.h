@@ -1,5 +1,5 @@
 // Finds parts of pictures that go black for a moment, for the log. Each picture is a few numbers: how bright each
-// of 16 x 9 parts is. Says which picture of a frame lost them first, which tells the pass at fault.
+// of 32 x 18 parts is. Says which picture of a frame lost them first, which tells the pass at fault.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -15,9 +15,10 @@ namespace gpu {
 
 class Flicker {
   public:
-    static constexpr int kAcross = 16, kDown = 9, kCells = kAcross * kDown;
+    static constexpr int kAcross = 32, kDown = 18, kCells = kAcross * kDown;
     static constexpr int kLongest = 4;   // frames; what is dark for longer is the game's
-    static constexpr int kFewest = 6;    // parts at once: fewer are lamp posts
+    static constexpr int kFewest = 16;   // parts at once: fewer are what passes by
+    static constexpr uint64_t kSayEach = 900;
     struct Look {
         uint64_t place = 0;              // the same for the same picture of each frame
         std::string name;
@@ -38,8 +39,14 @@ class Flicker {
             for (const float b : look.bad) bad += b > 0;
             if (bad && !k.said_bad && said_bad_ < 40) {
                 k.said_bad = true, said_bad_++;
-                lines.push_back("frame " + std::to_string(frame) + ": " + look.name + " has values that are no numbers, in " + std::to_string(bad) + " of 144 parts");
+                lines.push_back("frame " + std::to_string(frame) + ": " + look.name + " has values that are no numbers, in " + std::to_string(bad) + " of " + std::to_string(kCells) + " parts");
             }
+        }
+        frames_++, pictures_ += looks.size(), shown_ += display != nullptr;
+        if (frames_ == kSayEach) { // or nobody would know that it looks at nothing
+            lines.push_back("looked at " + std::to_string(pictures_ / frames_) + " pictures a frame, in " + std::to_string(shown_) + " of " + std::to_string(frames_) +
+                            " at what is shown; went black so far: " + std::to_string(total_) + " times");
+            frames_ = pictures_ = shown_ = 0;
         }
         if (display && display->back == frame && int(display->lost.count()) >= kFewest) {
             total_++;
@@ -101,7 +108,7 @@ class Flicker {
             for (int x = 0; x < kAcross; x++) map += display.lost[size_t(y * kAcross + x)] ? '#' : '.';
         }
         lines->push_back("frame " + std::to_string(display.from) + ": black for " + std::to_string(frame - display.from) + " frames in " +
-                         std::to_string(display.lost.count()) + " of 144 parts: " + map);
+                         std::to_string(display.lost.count()) + " of " + std::to_string(kCells) + " parts: " + map);
         std::string with = "  there too, in the order they were drawn:", without = "  not there:";
         for (const Look &look : looks) {
             const Known &k = known_.at(look.place);
@@ -116,6 +123,7 @@ class Flicker {
 
     std::map<uint64_t, Known> known_;
     uint32_t said_ = 0, said_bad_ = 0, total_ = 0;
+    uint64_t frames_ = 0, pictures_ = 0, shown_ = 0;
 };
 
 } // namespace gpu

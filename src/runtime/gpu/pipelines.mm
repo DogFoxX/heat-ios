@@ -61,16 +61,16 @@ kernel void main0(device const uint *memory [[buffer(0)]], device uint *out [[bu
 const char *const kBrightness = R"(
 #include <metal_stdlib>
 using namespace metal;
-kernel void main0(texture2d<float> picture [[texture(0)]], device uint *out [[buffer(0)]], uint2 at [[thread_position_in_grid]]) {
-    float2 part = float2(picture.get_width(), picture.get_height()) / float2(16.0f, 9.0f);
+kernel void main0(texture2d_array<float> picture [[texture(0)]], device uint *out [[buffer(0)]], uint2 at [[thread_position_in_grid]]) {
+    float2 part = float2(picture.get_width(), picture.get_height()) / float2(32.0f, 18.0f);
     float sum = 0.0f, bad = 0.0f;
-    for (uint y = 0; y < 6; y++)
-        for (uint x = 0; x < 6; x++) {
-            float3 c = picture.read(uint2((float2(at) + (float2(x, y) + 0.5f) / 6.0f) * part)).rgb;
+    for (uint y = 0; y < 4; y++)
+        for (uint x = 0; x < 4; x++) {
+            float3 c = picture.read(uint2((float2(at) + (float2(x, y) + 0.5f) / 4.0f) * part), 0).rgb;
             if (any((as_type<uint3>(c) & 0x7F800000u) == 0x7F800000u)) bad += 1.0f;
             else sum += clamp(dot(c, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 60000.0f);
         }
-    out[at.y * 16 + at.x] = as_type<uint>(half2(half(sum / 36.0f), half(bad / 36.0f)));
+    out[at.y * 32 + at.x] = as_type<uint>(half2(half(sum / 16.0f), half(bad / 16.0f)));
 }
 )";
 

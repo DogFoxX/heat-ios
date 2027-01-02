@@ -18,7 +18,7 @@ constexpr uint32_t kArgumentsAtOnce = 64, kArgumentsBytes = 48; // of indirect d
 constexpr uint32_t kEncodersPerPair = 32, kMostResolved = 32 << 10, kSlowest = 30;
 constexpr double kTimeEach = 10; // seconds
 
-double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+double Seconds() { return double(host::Now()) / 1e9; }
 
 float Float(uint32_t bits) {
     float value;
