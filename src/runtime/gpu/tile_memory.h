@@ -25,7 +25,9 @@ class TileMemory {
         auto at = fills_.upper_bound(address);
         if (at != fills_.begin() && std::prev(at)->second.end > address) --at;
         while (at != fills_.end() && at->first < end) at = fills_.erase(at);
-        EachDrawn(address, bytes, [](uint64_t, uint64_t) { return true; });
+        for (auto d = drawn_.lower_bound(address > longest_ ? address - longest_ : 0); d != drawn_.end() && d->first < end;)
+            if (d->first + d->second > address) d = drawn_.erase(d);
+            else ++d;
     }
 
     // Whether the target with these tiles is cleared. Says so only once for each fill.
@@ -45,13 +47,14 @@ class TileMemory {
         longest_ = std::max(longest_, bytes);
     }
 
-    // Calls visit(address, bytes) for tiles of targets drawn to that lie in the range, and forgets
-    // those for which it returns true.
-    template <typename Visit>
-    void EachDrawn(uint64_t address, uint64_t bytes, Visit visit) {
-        for (auto at = drawn_.lower_bound(address > longest_ ? address - longest_ : 0); at != drawn_.end() && at->first < address + bytes;)
-            if (at->first + at->second > address && visit(at->first, at->second)) at = drawn_.erase(at);
-            else ++at;
+    // Whether these are the tiles of a target that was drawn to, all of them and nothing else. Says so only once. What
+    // merely reaches into such tiles is about something else: the game's processor puts new things there when it is done
+    // with the target, and nobody tells us.
+    bool TakeDrawn(uint64_t tiles, uint64_t bytes) {
+        const auto at = drawn_.find(tiles);
+        if (at == drawn_.end() || at->second != bytes) return false;
+        drawn_.erase(at);
+        return true;
     }
 
     size_t size() const { return fills_.size() + drawn_.size(); }

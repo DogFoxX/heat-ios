@@ -1212,12 +1212,10 @@ void Renderer::MoveTile(const ShaderStage &stage, const ShaderLibrary::TileWrite
 
 // Programs that ask which tiles were drawn to: all of those of a target that was.
 void Renderer::ReadsMemory(uint64_t program, uint64_t address, uint64_t bytes) {
-    tiles_.EachDrawn(address, bytes, [&](uint64_t from, uint64_t length) {
-        const GuestBuffers::Place tiles = guest_.At(from, length);
-        if (!tiles.buffer) return false;
-        [commands_.Blit(@"fills of tiles") fillBuffer:tiles.buffer range:NSMakeRange(tiles.offset, std::min(length, tiles.available)) value:0xFF];
-        return true;
-    });
+    if (tiles_.TakeDrawn(address, bytes)) {
+        const GuestBuffers::Place tiles = guest_.At(address, bytes);
+        if (tiles.buffer) [commands_.Blit(@"fills of tiles") fillBuffer:tiles.buffer range:NSMakeRange(tiles.offset, std::min(bytes, tiles.available)) value:0xFF];
+    }
     if (const Picture *p = textures_.DrawnIn(address, bytes)) {
         LeaveOut("picture read as plain memory");
         if (said_[std::to_string(address)]++ == 0 && said_.size() <= 12)
