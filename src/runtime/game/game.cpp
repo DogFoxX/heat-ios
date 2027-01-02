@@ -517,19 +517,24 @@ Room *MainRoom(uint64_t textures) {
 }
 
 void ApplyTexturePool() {
+    constexpr int32_t kMovedKiB = 512;
     static bool asked, limited;
     static uint64_t most;
     static int frames;
     static TextureRoom growth;
-    static const core::Reset reset([] { asked = limited = false, most = 0, frames = 0, growth = {}; });
+    static Setting moved;      // how many KiB of textures the game moves about in that room in a frame, to close gaps
+    static int32_t most_moved; // the PS4's
+    static const core::Reset reset([] { asked = limited = false, most = 0, frames = 0, growth = {}, moved = {}, most_moved = 0; });
     if (!known_version) return;
     const int percent = wanted_pool;
-    if (!asked && percent != 100) { // what it keeps free on top follows the room; the room itself stays the PS4's here
+    if (!asked) {
         const Settings settings = Settings::Get("TextureStreamingSettings");
         if (!settings) return; // not there yet
         asked = true;
-        const Setting spare = settings.Find("PoolHeadroomSize");
-        if (spare.kind == Setting::kInt) *guest::At<int32_t>(spare.address) = int32_t(int64_t(*guest::At<int32_t>(spare.address)) * percent / 100);
+        const Setting spare = settings.Find("PoolHeadroomSize"); // kept free on top; the room itself stays the PS4's here
+        if (spare.kind == Setting::kInt && percent != 100) *guest::At<int32_t>(spare.address) = int32_t(int64_t(*guest::At<int32_t>(spare.address)) * percent / 100);
+        moved = settings.Find("DefragFrameTransferLimit");
+        if (moved.kind == Setting::kInt) most_moved = *guest::At<int32_t>(moved.address);
     }
     const uint64_t updater = *guest::At<uint64_t>(Image(kUpdater)), textures = *guest::At<uint64_t>(Image(kTextures));
     Room *room = updater && textures ? MainRoom(textures) : nullptr;
@@ -542,6 +547,9 @@ void ApplyTexturePool() {
     }
     const bool waits = *guest::At<uint32_t>(updater + kForcing) == 1;
     auto &answer = *guest::At<std::atomic<uint32_t>>(textures + kAnswer);
+    // While the car drives the room is full, and the game moves textures about in it without an end: on the phone 300 to
+    // 450 a frame, each of which has to become a picture anew. Only a load that waits for room gets the PS4's pace.
+    if (most_moved) *guest::At<int32_t>(moved.address) = waits || room->missing ? most_moved : std::min(most_moved, kMovedKiB);
     const TextureRoom::Now now{room->size, room->spare, room->missing, waits && answer == kNoRoom};
     if (++frames % 900 == 0)
         HeatLogDebug("game", "room for textures: %llu of %llu MiB; %s, answer %u, %u KiB missing", (unsigned long long)now.size >> 20,
