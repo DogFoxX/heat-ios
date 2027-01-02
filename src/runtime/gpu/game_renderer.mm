@@ -31,7 +31,7 @@ constexpr double kReportEach = 10;
 constexpr double kWaitForScreen = 0.1;        // then the frame is not shown
 constexpr uint32_t kMostErrors = 20;          // of command buffers
 
-double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+double Seconds() { return double(host::Now()) / 1e9; }
 double ThreadSeconds() { return double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9; }
 
 // Each thread that asks keeps its own list and gets it anew only when the game's memory changed. What it asked for

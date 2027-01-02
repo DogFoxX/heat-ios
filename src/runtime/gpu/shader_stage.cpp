@@ -55,6 +55,30 @@ bool ShaderLibrary::Unchanged(const Code &code, uint64_t address) const {
     return read_(context_, address, now.data(), now.size() * 4) && now == code.program->code;
 }
 
+void ShaderLibrary::Prepare(Code *code, uint64_t address) {
+    const std::vector<gcn::Word> &words = code->program->words;
+    code->words.assign(words.size(), 0);
+    for (size_t n = 0; n < words.size(); n++)
+        switch (words[n].kind) {
+        case gcn::Word::kUser: code->user.push_back({uint16_t(n), uint16_t(words[n].value & 15)}); break;
+        case gcn::Word::kConstant: code->words[n] = words[n].value; break;
+        case gcn::Word::kCodeLow: code->words[n] = uint32_t(address + words[n].value); break;
+        case gcn::Word::kCodeHigh: code->words[n] = uint32_t(address >> 32); break;
+        case gcn::Word::kMemory: break;
+        }
+}
+
+void ShaderLibrary::Evaluate(const Code &code, const uint32_t user[16], std::vector<uint32_t> *words) const {
+    words->resize(code.words.size());
+    uint32_t *const v = words->data();
+    memcpy(v, code.words.data(), code.words.size() * sizeof *v);
+    for (const auto &[word, scalar] : code.user) v[word] = user[scalar];
+    for (const gcn::Program::Fetch &f : code.program->fetches) {
+        const uint64_t from = (v[f.low] | uint64_t(v[f.high] & 0xFFFF) << 32) + uint64_t(f.offset) * 4;
+        if (from >= 4096) read_(context_, from, v + f.first, f.count * 4);
+    }
+}
+
 // Leaves `found` without a program if the game has set none.
 void ShaderLibrary::Add(const Registers &registers, gcn::Stage stage, ShaderStage *found) {
     found->program = nullptr;
@@ -76,6 +100,7 @@ void ShaderLibrary::Add(const Registers &registers, gcn::Stage stage, ShaderStag
         }
         code->hash = HashOf(words);
         code->fills = code->program->error.empty() && OnlyFills(*code->program);
+        Prepare(code.get(), address);
         codes.push_back(std::move(code));
         at = codes.end() - 1;
     }
@@ -83,7 +108,7 @@ void ShaderLibrary::Add(const Registers &registers, gcn::Stage stage, ShaderStag
     Code &code = *codes.front();
     gcn::Program &program = *code.program;
 
-    gcn::Evaluate(program, found->user, address, read_, context_, &found->words);
+    Evaluate(code, found->user, &found->words);
     marks_.clear();
     if (program.error.empty()) Marks(program, found->words, &marks_);
     for (auto &version : code.versions)

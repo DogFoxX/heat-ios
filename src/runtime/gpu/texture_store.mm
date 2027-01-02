@@ -748,7 +748,7 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
         if (from_drawn) {
             Replace(p, p.surface, p.usage);
         } else {
-            const MemoryWrites::Found found = writes_.Newer(p.address, p.layout.bytes, oldest);
+            const MemoryWrites::Found found = last_.After(p.address, p.address + p.layout.bytes, oldest) ? writes_.Newer(p.address, p.layout.bytes, oldest) : MemoryWrites::Found{};
             if (!oldest || found.number) {
                 const bool pending = found.by_gpu && Pending(found.number);
                 const bool on_it = pending || (found.by_gpu && p.layout.bytes >= kReadOnChip);
@@ -784,7 +784,7 @@ void TextureStore::Refresh(Picture &p, bool replaced) {
                 if (!theirs.drawn || theirs.number <= newest) continue;
                 best = q, best_level = their_level, best_layer = their_layer, newest = theirs.number;
             }
-            const MemoryWrites::Found found = writes_.Newer(start, bytes, newest);
+            const MemoryWrites::Found found = last_.After(start, start + bytes, newest) ? writes_.Newer(start, bytes, newest) : MemoryWrites::Found{};
             bool from_memory = !newest || (found.number && !part.drawn && !best);
             if (!from_memory && found.number) {
                 // Something else that the game keeps next to a drawn picture shares its pages.

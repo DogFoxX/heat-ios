@@ -1,6 +1,5 @@
 #include "command_reader.h"
 
-#include <array>
 #include <cstring>
 
 namespace gpu {
@@ -48,50 +47,6 @@ constexpr size_t kMostNested = 5;
 uint64_t Address(uint32_t low, uint32_t high) { return uint64_t(high) << 32 | low; }
 uint64_t Address48(uint32_t low, uint32_t high) { return Address(low, high & 0xFFFF); }
 
-struct Range {
-    uint32_t first, last;
-    Change group;
-};
-
-// Everything not named here counts as kChangedOther.
-constexpr Range kShaderGroups[] = {
-    {0x2C08, 0x2C0B, kChangedPixelProgram},   {0x2C0C, 0x2C1B, kChangedPixelData},
-    {0x2C48, 0x2C4B, kChangedVertexProgram},  {0x2C4C, 0x2C5B, kChangedVertexData},
-    {0x2C80, 0x2D5B, kChangedOtherStages},    {0x2E07, 0x2E0D, kChangedComputeProgram},
-    {0x2E12, 0x2E15, kChangedComputeProgram}, {0x2E40, 0x2E4F, kChangedComputeData},
-};
-constexpr Range kContextGroups[] = {
-    {0xA000, 0xA002, kChangedDepthTarget},   {0xA003, 0xA004, kChangedDepthTest},
-    {0xA005, 0xA00B, kChangedDepthTarget},   {0xA00C, 0xA00D, kChangedViewport},
-    {0xA00F, 0xA017, kChangedDepthTarget},   {0xA080, 0xA08D, kChangedViewport},
-    {0xA08E, 0xA08F, kChangedColorTargets},  {0xA090, 0xA0D3, kChangedViewport},
-    {0xA105, 0xA108, kChangedBlend},         {0xA10B, 0xA10D, kChangedDepthTest},
-    {0xA10F, 0xA16E, kChangedViewport},      {0xA191, 0xA1C2, kChangedPixelProgram},
-    {0xA1C3, 0xA1C3, kChangedVertexProgram}, {0xA1C4, 0xA1C5, kChangedPixelProgram},
-    {0xA1E0, 0xA1E7, kChangedBlend},         {0xA200, 0xA201, kChangedDepthTest},
-    {0xA202, 0xA202, kChangedBlend},         {0xA203, 0xA203, kChangedDepthTest},
-    {0xA204, 0xA20F, kChangedRaster},        {0xA280, 0xA283, kChangedRaster},
-    {0xA2D5, 0xA2D5, kChangedOtherStages},   {0xA2DE, 0xA2E3, kChangedRaster},
-    {0xA2F8, 0xA2F8, kChangedColorTargets},  {0xA318, 0xA38F, kChangedColorTargets},
-};
-
-template <size_t N>
-constexpr std::array<uint16_t, 0x400> Groups(uint32_t base, const Range (&ranges)[N]) {
-    std::array<uint16_t, 0x400> groups{};
-    for (uint16_t &group : groups) group = kChangedOther;
-    for (const Range &range : ranges)
-        for (uint32_t r = range.first; r <= range.last; r++) groups[r - base] = range.group;
-    return groups;
-}
-constexpr auto kShaderGroup = Groups(kShaderRegisters, kShaderGroups);
-constexpr auto kContextGroup = Groups(kContextRegisters, kContextGroups);
-
-uint32_t GroupOf(uint32_t index) {
-    if (index - kShaderRegisters < kShaderGroup.size()) return kShaderGroup[index - kShaderRegisters];
-    if (index - kContextRegisters < kContextGroup.size()) return kContextGroup[index - kContextRegisters];
-    return index == kPrimitiveType ? kChangedPrimitive : kChangedOther;
-}
-
 } // namespace
 
 Registers::Registers() { ResetContext(); }
@@ -99,11 +54,7 @@ Registers::Registers() { ResetContext(); }
 void Registers::Set(uint32_t first, const uint32_t *values, uint32_t count) {
     if (first >= kRegisterCount) return;
     if (count > kRegisterCount - first) count = kRegisterCount - first;
-    for (uint32_t i = 0; i < count; i++) {
-        if (value[first + i] == values[i]) continue;
-        value[first + i] = values[i];
-        changed |= GroupOf(first + i);
-    }
+    memcpy(value + first, values, count * sizeof *values);
 }
 
 void Registers::ResetContext() {
@@ -136,7 +87,6 @@ void Registers::ResetContext() {
     for (uint32_t i = 0x2FA; i <= 0x2FD; i++) context[i] = 0x3F800000;
     context[0x316] = 14;
     context[0x317] = 16;
-    changed = ~0u;
 }
 
 bool Wait::Met(uint32_t value) const {
@@ -239,9 +189,7 @@ void CommandReader::ReadTargetSizes(Queue &queue, const uint32_t *data, uint32_t
         if (whole && values != 14 && values != 13 && values != 11) next = end;
     }
     const uint32_t size = end - next >= 2 && next[0] == 0xC0001000 ? next[1] : 0;
-    if (queue.registers.target_size[target] == size) return;
     queue.registers.target_size[target] = size;
-    queue.registers.changed |= target == 8 ? kChangedDepthTarget : kChangedColorTargets;
 }
 
 CommandReader::Next CommandReader::Execute(Queue &queue, uint32_t operation, const uint32_t *data, uint32_t count) {

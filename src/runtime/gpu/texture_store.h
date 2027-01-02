@@ -132,8 +132,11 @@ class TextureStore {
 
     // By the open encoder. `area`: it changed nothing else. `stencil`: only that, not the depth.
     void Wrote(Picture &picture, uint32_t level, uint32_t layer, const ShaderLibrary::Area *area = nullptr, bool stencil = false);
-    // Whether the chip wrote there, as far as is still known: what the processor reads there may be old.
-    bool ChipWrote(uint64_t address, uint64_t bytes) const { return writes_.Newer(address, bytes, 0).by_gpu; }
+    // Whether the graphics chip has yet to write some of it.
+    bool ChipWrites(uint64_t address, uint64_t bytes) {
+        NoteDone();
+        return last_.After(address, address + bytes, finished_) && writes_.Newer(address, bytes, finished_).by_gpu;
+    }
     // Pictures in plain rows are what the game's own code reads: where plants may grow, how bright the world is. It
     // has the chip copy them there, waits for that and looks at its memory. So what was drawn to such a picture
     // goes there too, before the game is told that the chip is done.

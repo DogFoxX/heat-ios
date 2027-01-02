@@ -3,10 +3,10 @@
 #include "graphics_settings.h"
 
 #include "../core/log.h"
+#include "../host/host.h"
 #include "metal_formats.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -144,7 +144,7 @@ void Renderer::WatchFlicker(uint64_t shown) {
     id<MTLComputeCommandEncoder> compute = nil;
     for (const Picture *p : textures_.DrawnSince(since)) {
         if (looks.size() == kMostPictures) break;
-        if (p->depth || p->surface.width < 240 || p->texture.textureType != MTLTextureType2D || !(p->texture.usage & MTLTextureUsageShaderRead)) continue;
+        if (p->depth || p->surface.width < 240 || p->texture.textureType != MTLTextureType2DArray || !(p->texture.usage & MTLTextureUsageShaderRead)) continue;
         switch (p->texture.pixelFormat) {
             case MTLPixelFormatRGBA16Float: case MTLPixelFormatRG11B10Float: case MTLPixelFormatRGBA8Unorm: case MTLPixelFormatRGBA8Unorm_sRGB:
             case MTLPixelFormatBGRA8Unorm: case MTLPixelFormatBGRA8Unorm_sRGB: case MTLPixelFormatRGB10A2Unorm: case MTLPixelFormatBGR10A2Unorm:
@@ -418,7 +418,7 @@ void Renderer::ResolveTexture(const ShaderStage &stage, uint32_t index, std::vec
     if (good && r.storage && tile_.to) { // the only one that such a program writes to
         t.texture = textures_.Tile(description, t.type, tile_.width, tile_.height);
         t.written = false; // PutTile() says so of the right one
-        out->push_back(t);
+        out->push_back(std::move(t));
         return;
     }
     if (good) {
@@ -451,7 +451,7 @@ void Renderer::ResolveTexture(const ShaderStage &stage, uint32_t index, std::vec
         const gcn::NumberKind kind = good ? gcn::KindOf(description) : gcn::NumberKind::kFloat;
         t.texture = textures_.Empty(t.type, kind != gcn::NumberKind::kFloat, r.compares, r.storage);
     }
-    out->push_back(t);
+    out->push_back(std::move(t));
 }
 
 void Renderer::ResolveTextures() {
@@ -704,7 +704,6 @@ void Renderer::OnDraw(Queue &queue, const DrawCall &call) {
     FinishMove();
     const Registers &registers = queue.registers;
     const uint32_t *r = registers.value;
-    queue.registers.changed = 0;
     counts_.draws++;
     Targets targets = DecodeTargets(registers);
     Raster raster = DecodeRaster(registers);
@@ -1230,7 +1229,7 @@ bool Renderer::Moves(const ShaderStage &stage, const uint32_t groups[3]) {
     uint64_t numbers;
     if (groups[1] != 1 || groups[2] != 1 || !shaders_.Moves(stage, groups[0], &move, &numbers) || (move.source | move.target) & 3) return false;
     // What is to be moved must be known here, not only once the chip has written it.
-    if (moving_.Writes(numbers, 12) || commands_.Waits(numbers, 12) || textures_.ChipWrote(numbers, 12)) return false;
+    if (moving_.Writes(numbers, 12) || commands_.Waits(numbers, 12) || textures_.ChipWrites(numbers, 12)) return false;
     counts_.moves++;
     if (moving_.Join(move)) return true;
     FinishMove();
@@ -1288,7 +1287,6 @@ void Renderer::FinishMove() {
 
 void Renderer::OnDispatch(Queue &queue, const DispatchCall &call) {
     const Registers &registers = queue.registers;
-    queue.registers.changed = 0;
     counts_.dispatches++;
     const double start = Seconds();
     shaders_.ForDispatch(registers, &stages_);

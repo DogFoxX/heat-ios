@@ -6,6 +6,7 @@
 #include "memory_moves.h"
 #include "surface.h"
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -104,11 +105,16 @@ class ShaderLibrary {
         uint64_t mark_at = 0;  // 0: it has none
         uint64_t hash = 0;
         bool fills = false;
+        // What gcn::Evaluate() does, prepared: the words that are always the same, and which are the game's scalars.
+        std::vector<uint32_t> words;
+        std::vector<std::array<uint16_t, 2>> user; // word, scalar
         std::unique_ptr<gcn::Program> program;
         std::vector<std::unique_ptr<ShaderProgram>> versions;
     };
     void Add(const Registers &registers, gcn::Stage stage, ShaderStage *found);
     bool Unchanged(const Code &code, uint64_t address) const;
+    static void Prepare(Code *code, uint64_t address);
+    void Evaluate(const Code &code, const uint32_t user[16], std::vector<uint32_t> *words) const;
 
     ReadGuest read_;
     void *context_;

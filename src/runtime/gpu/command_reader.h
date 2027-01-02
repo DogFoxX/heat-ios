@@ -62,29 +62,8 @@ enum Register : uint32_t {
     kRegisterCount = 0xD000,
 };
 
-// What a register belongs to. The reader notes which of these really changed, so that a renderer
-// looks again only at that.
-enum Change : uint32_t {
-    kChangedVertexProgram = 1 << 0,
-    kChangedVertexData = 1 << 1,
-    kChangedPixelProgram = 1 << 2,
-    kChangedPixelData = 1 << 3,
-    kChangedOtherStages = 1 << 4, // tessellation and geometry
-    kChangedComputeProgram = 1 << 5,
-    kChangedComputeData = 1 << 6,
-    kChangedColorTargets = 1 << 7,
-    kChangedDepthTarget = 1 << 8,
-    kChangedDepthTest = 1 << 9,
-    kChangedBlend = 1 << 10,
-    kChangedRaster = 1 << 11,
-    kChangedViewport = 1 << 12,
-    kChangedPrimitive = 1 << 13,
-    kChangedOther = 1 << 14,
-};
-
 struct Registers {
     uint32_t value[kRegisterCount] = {};
-    uint32_t changed = ~0u;
     // The size of the pictures behind the colour targets and (8) the depth target, width | height << 16:
     // the registers only have the padded one. 0: the game did not say.
     uint32_t target_size[9] = {};
